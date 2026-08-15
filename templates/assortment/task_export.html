@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+
+{% block title %}Экспорт — Оптимизация #{{ task.id }}{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'assortment:task_list' %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад к списку
+    </a>
+</div>
+
+<div class="max-w-3xl">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h1 class="text-2xl font-bold mb-2">Экспорт в Excel</h1>
+        <p class="text-sm text-gray-500 mb-6">
+            Оптимизация #{{ task.id }} — {{ task.division }}
+            ({{ task.params.date_from }} — {{ task.params.date_to }})
+        </p>
+
+        <form method="post" id="export-form">
+            {% csrf_token %}
+
+            <div class="mb-4">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-semibold text-gray-700">Выберите колонки для экспорта</h2>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="selectAll(true)" class="text-xs text-blue-600 hover:text-blue-800">Выбрать все</button>
+                        <span class="text-gray-300">|</span>
+                        <button type="button" onclick="selectAll(false)" class="text-xs text-blue-600 hover:text-blue-800">Снять все</button>
+                        <span class="text-gray-300">|</span>
+                        <button type="button" onclick="selectDefaults()" class="text-xs text-blue-600 hover:text-blue-800">По умолчанию</button>
+                    </div>
+                </div>
+
+                <div class="border rounded-lg p-4 max-h-[60vh] overflow-y-auto">
+                    <!-- Group: Номенклатура -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Номенклатура</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key|slice:":4" == "sku_" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+
+                    <!-- Group: Оптимизация -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Оптимизация</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key == "selected" or key == "auto_selected" or key == "demand_value" or key == "demand_share" or key == "is_new" or key == "abc_div" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+
+                    <!-- Group: Анализ спроса -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Анализ спроса</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key == "demand_type" or key == "adi" or key == "cv2" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+
+                    <!-- Group: Прогноз -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Прогнозирование</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key == "forecast_model" or key == "mape" or key == "forecast_m1" or key == "forecast_m2" or key == "forecast_m3" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+
+                    <!-- Group: Нормативы -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Нормативы хранения</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key == "safety_stock" or key == "reorder_point" or key == "max_stock" or key == "avg_daily_sales" or key == "avg_daily_forecast" or key == "lead_time_days" or key == "coverage_period_days" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+
+                    <!-- Group: Прочее -->
+                    <div class="mb-4">
+                        <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Пользовательские корректировки</h3>
+                        {% for key, label, desc in columns %}
+                        {% if key == "comment" or key == "user_safety_stock" or key == "user_reorder_point" or key == "user_max_stock" %}
+                        <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
+                            <input type="checkbox" name="columns" value="{{ key }}"
+                                   {% if key in default_columns %}checked{% endif %}
+                                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                            <div class="flex-1 min-w-0">
+                                <div class="text-sm font-medium text-gray-900">{{ label }}</div>
+                                <div class="text-xs text-gray-500">{{ desc }}</div>
+                            </div>
+                        </label>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-3 mt-6">
+                <a href="{% url 'assortment:task_list' %}" class="px-4 py-2 border rounded-lg hover:bg-gray-50">Отмена</a>
+                <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                    <i class="fas fa-file-export mr-2"></i> Выгрузить в Excel
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{ default_columns|json_script:"default-columns-json" }}
+
+<script>
+function selectAll(state) {
+    document.querySelectorAll('input[name="columns"]').forEach(cb => cb.checked = state);
+}
+
+function selectDefaults() {
+    const defaults = JSON.parse(document.getElementById('default-columns-json').textContent);
+    document.querySelectorAll('input[name="columns"]').forEach(cb => {
+        cb.checked = defaults.includes(cb.value);
+    });
+}
+</script>
+{% endblock %}

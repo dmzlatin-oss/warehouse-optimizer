@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}Модели прогнозирования — Настройки{% endblock %}
+
+{% block content %}
+<div class="p-6">
+    <div class="flex items-center gap-3 mb-6">
+        <a href="{% url 'core:settings_list' %}" class="text-blue-600 hover:text-blue-800">
+            <i class="fas fa-arrow-left"></i>
+        </a>
+        <h1 class="text-2xl font-bold">Модели прогнозирования</h1>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6 max-w-2xl">
+        <p class="text-sm text-gray-600 mb-4">
+            Выберите модели, которые будут использоваться при прогнозировании спроса.
+            Система автоматически выберет лучшую модель для каждого артикула на основе ошибки прогнозирования (WAPE).
+        </p>
+
+        <form method="post" class="space-y-3">
+            {% csrf_token %}
+            
+            <div class="space-y-2">
+                {% for key, name, description in all_models %}
+                <label class="flex items-start gap-3 p-3 rounded border hover:bg-gray-50 cursor-pointer {% if key in current_models %}border-blue-200 bg-blue-50{% else %}border-gray-200{% endif %}">
+                    <input type="checkbox" name="models" value="{{ key }}"
+                           {% if key in current_models %}checked{% endif %}
+                           class="mt-1 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-medium text-gray-900">{{ name }}</div>
+                        <div class="text-xs text-gray-500 mt-0.5">{{ description }}</div>
+                    </div>
+                    <div class="flex flex-col items-center gap-1 pt-1" title="Применять групповую сезонность к прогнозу этой модели">
+                        <input type="checkbox" name="seasonal_models" value="{{ key }}"
+                               {% if key in current_seasonal or key in seasonal_always %}checked{% endif %}
+                               {% if key in seasonal_always %}disabled{% endif %}
+                               class="rounded border-gray-300 text-green-600 focus:ring-green-500 seasonal-cb">
+                        <span class="text-[10px] text-gray-400 leading-none">сезонность</span>
+                    </div>
+                </label>
+                {% endfor %}
+            </div>
+
+            <div class="flex items-center gap-3 pt-3 border-t">
+                <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                    <i class="fas fa-save mr-1"></i> Сохранить
+                </button>
+                <button type="button" onclick="toggleAll(true)" class="text-sm text-gray-500 hover:text-gray-700">
+                    Выбрать все
+                </button>
+                <button type="button" onclick="toggleAll(false)" class="text-sm text-gray-500 hover:text-gray-700">
+                    Снять все
+                </button>
+                <span class="text-xs text-gray-400 ml-2">Галка «сезонность» у Holt-Winters всегда активна (нельзя отключить).</span>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function toggleAll(state) {
+    document.querySelectorAll('input[name="models"]').forEach(cb => {
+        cb.checked = state;
+        cb.closest('label').classList.toggle('border-blue-200', state);
+        cb.closest('label').classList.toggle('bg-blue-50', state);
+        cb.closest('label').classList.toggle('border-gray-200', !state);
+    });
+}
+
+// Toggle visual state on checkbox change (model selection only)
+document.querySelectorAll('input[name="models"]').forEach(cb => {
+    cb.addEventListener('change', function() {
+        this.closest('label').classList.toggle('border-blue-200', this.checked);
+        this.closest('label').classList.toggle('bg-blue-50', this.checked);
+        this.closest('label').classList.toggle('border-gray-200', !this.checked);
+    });
+});
+</script>
+{% endblock %}

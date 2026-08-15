@@ -1,0 +1,37 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Database (large, local-only; use migrations to rebuild)
+db.sqlite3
+db.sqlite3-shm
+db.sqlite3-wal
+
+# Secrets / environment
+.env
+*.local
+
+# Media & collected static (user data, generated)
+media/
+staticfiles/
+
+# Agent / tooling internals
+.hermes/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+
+# Logs
+*.log
+
+# Windows NUL device artifact (0-byte junk file in project root)
+nul

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}Lead Time — Настройки{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'core:settings_list' %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад к настройкам
+    </a>
+</div>
+
+<h1 class="text-2xl font-bold mb-2">Lead Time по площадкам отгрузки</h1>
+<p class="text-sm text-gray-500 mb-4">Время от момента размещения заказа до поступления товара на склад (дни)</p>
+
+{% if places %}
+<form method="post">
+    {% csrf_token %}
+    {% for div in divisions %}<input type="hidden" name="divisions" value="{{ div }}">{% endfor %}
+    {% for place in places %}<input type="hidden" name="places" value="{{ place }}">{% endfor %}
+
+    <div class="bg-white rounded-lg shadow overflow-x-auto">
+        <table class="w-full text-sm">
+            <thead class="bg-gray-50">
+                <tr>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase sticky left-0 bg-gray-50">Подразделение</th>
+                    {% for place in places %}
+                    <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase min-w-[100px]">{{ place }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200">
+                {% for row in matrix %}
+                <tr class="hover:bg-gray-50">
+                    <td class="px-4 py-3 font-medium sticky left-0 bg-white">{{ row.division }}</td>
+                    {% for cell in row.cells %}
+                    <td class="px-4 py-3 text-center">
+                        <input type="number" name="lt_{{ row.division }}_{{ cell.place }}"
+                               value="{{ cell.value }}" min="1" max="90"
+                               class="w-16 border rounded px-2 py-1 text-center text-sm">
+                    </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="mt-4">
+        <button type="submit" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+            <i class="fas fa-save mr-2"></i> Сохранить всё
+        </button>
+    </div>
+</form>
+{% else %}
+<div class="bg-white rounded-lg shadow p-6 text-center text-gray-500">
+    Нет данных. Добавьте площадки отгрузки в справочнике номенклатуры (поле «Место отгрузки»).
+</div>
+{% endif %}
+{% endblock %}

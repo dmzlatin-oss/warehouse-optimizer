@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}Новая оптимизация ассортимента{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'assortment:task_list' %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад к списку
+    </a>
+</div>
+
+<div class="max-w-2xl">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h1 class="text-2xl font-bold mb-6">Новая оптимизация ассортиментной матрицы</h1>
+
+        <form method="post" id="optimization-form">
+            {% csrf_token %}
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Подразделение</label>
+                <select name="division" required class="w-full border rounded-lg px-3 py-2">
+                    {% for division in divisions %}
+                    <option value="{{ division }}">{{ division }}</option>
+                    {% endfor %}
+                </select>
+                <p class="mt-1 text-sm text-gray-500">Оптимизация учитывает продажи всех складов подразделения</p>
+            </div>
+
+            <div class="mb-4 grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Дата начала периода</label>
+                    <input type="date" name="date_from" required class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Дата окончания периода</label>
+                    <input type="date" name="date_to" required class="w-full border rounded-lg px-3 py-2">
+                </div>
+            </div>
+            <p class="text-xs text-gray-500 -mt-2 mb-4">Продажи учитываются только за выбранный период. Дата окончания используется для расчета новинок.</p>
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Целевой уровень покрытия (%)</label>
+                <input type="number" name="target_coverage" value="95" min="50" max="100" step="0.5"
+                    class="w-full border rounded-lg px-3 py-2">
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Критерий оптимизации</label>
+                <select name="optimization_criterion" class="w-full border rounded-lg px-3 py-2">
+                    <option value="orders">Количество заказов</option>
+                    <option value="quantity">Объем продаж</option>
+                    <option value="revenue">Выручка</option>
+                    <option value="profit">Валовая прибыль</option>
+                </select>
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Каналы сбыта</label>
+                <div class="flex flex-wrap gap-3 p-3 border rounded-lg bg-gray-50">
+                    {% for ch in all_channels %}
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" name="channels" value="{{ ch }}"
+                               {% if ch in default_channels %}checked{% endif %}
+                               class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                        <span class="text-sm">{{ ch }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                <p class="text-xs text-gray-500 mt-1">Учитываются только продажи выбранных каналов</p>
+            </div>
+
+            <div class="flex justify-end space-x-3">
+                <a href="{% url 'assortment:task_list' %}" class="px-4 py-2 border rounded-lg hover:bg-gray-50">Отмена</a>
+                <button type="submit" id="submit-btn" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                    <i class="fas fa-play mr-2"></i> Запустить оптимизацию
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Loading overlay -->
+<div id="loading-overlay" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl p-8 text-center max-w-sm">
+        <div class="mb-4">
+            <i class="fas fa-cog fa-spin text-4xl text-blue-600"></i>
+        </div>
+        <h2 class="text-lg font-semibold mb-2">Выполняется расчет</h2>
+        <p class="text-gray-500 text-sm mb-4">Оптимизация ассортиментной матрицы...</p>
+        <div class="w-full bg-gray-200 rounded-full h-2">
+            <div id="progress-bar" class="bg-blue-600 h-2 rounded-full animate-pulse" style="width: 30%"></div>
+        </div>
+        <p class="text-xs text-gray-400 mt-2">Это может занять до минуты</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.getElementById('optimization-form').addEventListener('submit', function() {
+    document.getElementById('loading-overlay').classList.remove('hidden');
+    document.getElementById('submit-btn').disabled = true;
+    document.getElementById('submit-btn').innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> Выполняется...';
+
+    // Animate progress bar
+    let progress = 30;
+    const bar = document.getElementById('progress-bar');
+    const interval = setInterval(() => {
+        if (progress < 90) {
+            progress += Math.random() * 10;
+            bar.style.width = Math.min(progress, 90) + '%';
+        }
+    }, 2000);
+});
+</script>
+{% endblock %}

@@ -1,0 +1,478 @@
+{% extends "base.html" %}
+
+{% block title %}Сравнение версий{% endblock %}
+
+{% block content %}
+<div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+    <h1 class="text-xl font-bold">Сравнение версий ассортимента</h1>
+    <div class="flex flex-wrap gap-2">
+        <button onclick="openPicker()" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm">
+            <i class="fas fa-plus mr-1"></i> Выбрать версии
+        </button>
+        <button onclick="openColsPicker()" class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 text-sm">
+            <i class="fas fa-columns mr-1"></i> Выбрать колонки
+        </button>
+        <button onclick="openIndPicker()" class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 text-sm">
+            <i class="fas fa-sliders-h mr-1"></i> Выбрать показатели
+        </button>
+        <button onclick="openFilterPicker()" class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 text-sm">
+            <i class="fas fa-filter mr-1"></i> Фильтры
+        </button>
+    </div>
+</div>
+
+<!-- Selected versions display -->
+<div id="selected-versions" class="flex flex-wrap gap-2 mb-4"></div>
+
+<!-- Comparison table -->
+<div id="compare-container" class="bg-white rounded-lg shadow overflow-hidden hidden">
+    <div style="max-height: calc(100vh - 200px); overflow-y: auto;">
+        <table class="w-full text-xs">
+            <thead class="bg-gray-100 sticky top-0 z-10">
+                <tr id="header-row"></tr>
+            </thead>
+            <tbody id="compare-rows" class="divide-y divide-gray-50"></tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Version picker modal -->
+<div id="picker-modal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[80vh] overflow-hidden">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="font-semibold">Выберите версии для сравнения</h2>
+            <button onclick="closePicker()" class="text-gray-400 hover:text-gray-600"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto" style="max-height: 60vh;">
+            <p class="text-xs text-gray-500 mb-3">Выберите минимум 2 версии</p>
+            <div id="task-list" class="space-y-2"></div>
+        </div>
+        <div class="p-4 border-t flex justify-end gap-2">
+            <button onclick="closePicker()" class="px-4 py-2 border rounded hover:bg-gray-50 text-sm">Отмена</button>
+            <button onclick="applyComparison()" id="compare-btn" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm disabled:opacity-50" disabled>Применить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Nomenclature columns picker modal -->
+<div id="cols-modal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[80vh] overflow-hidden">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="font-semibold">Колонки артикула</h2>
+            <button onclick="closeColsPicker()" class="text-gray-400 hover:text-gray-600"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto" style="max-height: 60vh;">
+            <div id="col-checkboxes" class="grid grid-cols-2 gap-2"></div>
+        </div>
+        <div class="p-4 border-t flex justify-end gap-2">
+            <button onclick="selectAllCols(true)" class="px-3 py-2 border rounded hover:bg-gray-50 text-sm">Все</button>
+            <button onclick="selectAllCols(false)" class="px-3 py-2 border rounded hover:bg-gray-50 text-sm">Сброс</button>
+            <button onclick="closeColsPicker(); applyCols();" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm">Применить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Indicators picker modal -->
+<div id="ind-modal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] overflow-hidden">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="font-semibold">Показатели для сравнения</h2>
+            <button onclick="closeIndPicker()" class="text-gray-400 hover:text-gray-600"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto" style="max-height: 60vh;">
+            <div id="indicator-groups" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+        </div>
+        <div class="p-4 border-t flex justify-end gap-2">
+            <button onclick="selectAllIndicators(true)" class="px-3 py-2 border rounded hover:bg-gray-50 text-sm">Все</button>
+            <button onclick="selectAllIndicators(false)" class="px-3 py-2 border rounded hover:bg-gray-50 text-sm">Сброс</button>
+            <button onclick="closeIndPicker(); applyIndicators();" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm">Применить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Filters picker modal -->
+<div id="filter-modal" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[80vh] overflow-hidden">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="font-semibold">Фильтры по номенклатуре</h2>
+            <button onclick="closeFilterPicker()" class="text-gray-400 hover:text-gray-600"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto" style="max-height: 60vh;">
+            <div id="filter-dynamic" class="space-y-2"></div>
+        </div>
+        <div class="p-4 border-t flex justify-end gap-2">
+            <button onclick="resetFilters()" class="px-3 py-2 border rounded hover:bg-gray-50 text-sm">Сбросить</button>
+            <button onclick="closeFilterPicker(); applyFilters();" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm">Применить</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ tasks_json|json_script:"all-tasks-json" }}
+{{ indicators_json|json_script:"indicator-groups-json" }}
+<script>
+const ALL_TASKS = JSON.parse(document.getElementById('all-tasks-json').textContent);
+const INDICATOR_GROUPS = JSON.parse(document.getElementById('indicator-groups-json').textContent);
+const CRIT_LABELS = {
+    'revenue': 'По выручке',
+    'profit': 'По прибыли',
+    'quantity': 'По количеству',
+    'orders': 'По количеству/заказам',
+};
+let selectedTaskIds = [];
+
+// Nomenclature columns (left side). default=true -> shown by default.
+const NOMENCLATURE_COLS = [
+    { key: 'code', label: 'Код', default: true },
+    { key: 'article', label: 'Артикул', default: true },
+    { key: 'name', label: 'Наименование', default: true },
+    { key: 'uom', label: 'Ед.изм', default: false },
+    { key: 'bl', label: 'Направление', default: true },
+    { key: 'pg', label: 'Группа', default: true },
+    { key: 'series', label: 'Серия', default: false },
+    { key: 'collection', label: 'Коллекция', default: false },
+    { key: 'size', label: 'Формат', default: false },
+    { key: 'colour', label: 'Цвет', default: false },
+    { key: 'surface', label: 'Фактура', default: false },
+    { key: 'segment', label: 'Сегмент', default: false },
+    { key: 'is_new', label: 'Новинка', default: false },
+    { key: 'flagship', label: 'Флагман', default: false },
+    { key: 'active_article', label: 'Акт.', default: false },
+];
+
+// Default indicators (popular only)
+const DEFAULT_INDICATORS = ['std__selected', 'std__safety_stock', 'std__max_stock'];
+
+// State
+let columnOrder = [];
+let visibleCols = [];
+let columnWidths = {};
+let selectedIndicators = [];
+let filterValues = {};
+let filterOptions = {};
+
+function defaultState() {
+    columnOrder = NOMENCLATURE_COLS.map(c => c.key);
+    visibleCols = NOMENCLATURE_COLS.filter(c => c.default).map(c => c.key);
+    columnWidths = {};
+    selectedIndicators = DEFAULT_INDICATORS.slice();
+    filterValues = {};
+}
+defaultState();
+
+function widthStyle(key) {
+    const w = columnWidths[key];
+    return w ? `width:${w}px;min-width:${w}px;max-width:${w}px;` : '';
+}
+function getVisibleCols() {
+    NOMENCLATURE_COLS.forEach(c => { if (!columnOrder.includes(c.key)) columnOrder.push(c.key); });
+    return columnOrder.filter(k => visibleCols.includes(k)).map(k => NOMENCLATURE_COLS.find(c => c.key === k)).filter(Boolean);
+}
+
+/* ---------- Version picker ---------- */
+function openPicker() {
+    const container = document.getElementById('task-list');
+    container.innerHTML = ALL_TASKS.map(t => `
+        <label class="flex items-center gap-3 p-2 rounded hover:bg-gray-50 cursor-pointer border">
+            <input type="checkbox" class="task-pick" value="${t.id}" ${selectedTaskIds.includes(t.id) ? 'checked' : ''}>
+            <div class="flex-1">
+                <div class="font-medium text-sm">#${t.id} — ${t.division}</div>
+                <div class="text-xs text-gray-500">${t.date} | Покрытие: ${t.coverage}%</div>
+                <div class="text-xs text-gray-500">Период: ${t.period} | Критерий: ${CRIT_LABELS[t.criterion] || t.criterion || '—'}</div>
+            </div>
+        </label>
+    `).join('');
+    container.querySelectorAll('.task-pick').forEach(cb => { cb.addEventListener('change', updateCompareBtn); });
+    updateCompareBtn();
+    document.getElementById('picker-modal').classList.remove('hidden');
+}
+function closePicker() { document.getElementById('picker-modal').classList.add('hidden'); }
+function updateCompareBtn() {
+    const count = document.querySelectorAll('.task-pick:checked').length;
+    document.getElementById('compare-btn').disabled = count < 2;
+}
+function applyComparison() {
+    selectedTaskIds = [...document.querySelectorAll('.task-pick:checked')].map(cb => parseInt(cb.value));
+    closePicker();
+    loadComparison();
+}
+
+/* ---------- Columns picker ---------- */
+function openColsPicker() {
+    document.getElementById('col-checkboxes').innerHTML = NOMENCLATURE_COLS.map(c =>
+        `<label class="flex items-center gap-2 cursor-pointer text-sm"><input type="checkbox" class="col-toggle" data-key="${c.key}" ${visibleCols.includes(c.key) ? 'checked' : ''}><span>${c.label}</span></label>`
+    ).join('');
+    document.getElementById('cols-modal').classList.remove('hidden');
+}
+function closeColsPicker() { document.getElementById('cols-modal').classList.add('hidden'); }
+function selectAllCols(state) {
+    document.querySelectorAll('.col-toggle').forEach(cb => { cb.checked = state; });
+}
+function applyCols() {
+    visibleCols = [...document.querySelectorAll('.col-toggle:checked')].map(el => el.dataset.key);
+    buildHeader();
+    saveSettings();
+    if (selectedTaskIds.length >= 2) renderComparisonFromLast();
+}
+
+/* ---------- Indicators picker ---------- */
+function openIndPicker() { buildIndicatorPanel(); document.getElementById('ind-modal').classList.remove('hidden'); }
+function closeIndPicker() { document.getElementById('ind-modal').classList.add('hidden'); }
+function buildIndicatorPanel() {
+    const cont = document.getElementById('indicator-groups');
+    cont.innerHTML = INDICATOR_GROUPS.map(g => `
+        <div class="border rounded p-2">
+            <div class="font-semibold text-xs mb-1 text-gray-600">${g.label}</div>
+            <div class="space-y-1">
+                ${g.indicators.map(i => `
+                    <label class="flex items-center gap-2 cursor-pointer text-xs">
+                        <input type="checkbox" class="ind-pick" value="${i.key}" ${selectedIndicators.includes(i.key) ? 'checked' : ''}>
+                        <span>${i.label}</span>
+                    </label>`).join('')}
+            </div>
+        </div>`).join('');
+}
+function selectAllIndicators(state) {
+    document.querySelectorAll('.ind-pick').forEach(cb => { cb.checked = state; });
+}
+function applyIndicators() {
+    selectedIndicators = [...document.querySelectorAll('.ind-pick:checked')].map(cb => cb.value);
+    if (!selectedIndicators.length) { alert('Выберите хотя бы один показатель'); return; }
+    saveSettings();
+    loadComparison();
+}
+
+/* ---------- Filters picker ---------- */
+const FILTER_DEFS = [
+    { key: 'f_article', label: 'Артикул', type: 'text' },
+    { key: 'f_bl', label: 'Направление', type: 'select', opt: 'bl' },
+    { key: 'f_pg', label: 'Группа', type: 'select', opt: 'pg' },
+    { key: 'f_abc', label: 'ABC', type: 'select', opt: 'abc', options: ['A','B','C'] },
+    { key: 'f_new', label: 'Новинка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_active', label: 'Активный', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_segment', label: 'Сегмент', type: 'select', opt: 'segment' },
+    { key: 'f_series', label: 'Серия', type: 'select', opt: 'series' },
+    { key: 'f_collection', label: 'Коллекция', type: 'select', opt: 'collection' },
+    { key: 'f_colour', label: 'Цвет', type: 'select', opt: 'colour' },
+    { key: 'f_surface', label: 'Фактура', type: 'select', opt: 'surface' },
+];
+function openFilterPicker() {
+    // Ensure filter option lists are populated (they come from the backend
+    // and are only filled after a comparison load). If tasks are already
+    // selected, fetch the lightweight option list first, then build the panel.
+    if (selectedTaskIds.length >= 2 && Object.keys(filterOptions).length === 0) {
+        const params = new URLSearchParams({ task_ids: selectedTaskIds.join(','), options_only: '1' });
+        fetch(`/assortment/compare/api/?${params}`)
+            .then(r => r.json())
+            .then(data => { if (data.filter_options) filterOptions = data.filter_options; buildFilterPanel(); })
+            .catch(() => buildFilterPanel());
+    } else {
+        buildFilterPanel();
+    }
+    document.getElementById('filter-modal').classList.remove('hidden');
+}
+function closeFilterPicker() { document.getElementById('filter-modal').classList.add('hidden'); }
+function buildFilterPanel() {
+    const cont = document.getElementById('filter-dynamic');
+    cont.innerHTML = FILTER_DEFS.map(f => {
+        const val = filterValues[f.key] || '';
+        if (f.type === 'text') {
+            return `<div><label class="text-xs text-gray-600">${f.label}</label><input type="text" id="${f.key}" value="${val}" class="border rounded px-2 py-1 w-full" data-filter></div>`;
+        }
+        const opts = (f.options || (filterOptions[f.opt] || [])).map(o => `<option value="${o}">${o}</option>`).join('');
+        return `<div><label class="text-xs text-gray-600">${f.label}</label><select id="${f.key}" class="border rounded px-2 py-1 w-full" data-filter><option value="">—</option>${opts}</select></div>`;
+    }).join('');
+}
+function resetFilters() { filterValues = {}; document.getElementById('filter-dynamic').querySelectorAll('[data-filter]').forEach(el => el.value = ''); }
+function applyFilters() {
+    filterValues = {};
+    document.getElementById('filter-dynamic').querySelectorAll('[data-filter]').forEach(el => {
+        if (el.value) filterValues[el.id] = el.value;
+    });
+    saveSettings();
+    loadComparison();
+}
+
+/* ---------- Load / save settings ---------- */
+function csrfToken() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; }
+function saveSettings() {
+    const payload = {
+        column_order: columnOrder,
+        visible_columns: visibleCols,
+        indicators: selectedIndicators,
+        filter_values: filterValues,
+    };
+    try {
+        localStorage.setItem('compare_cols', JSON.stringify(visibleCols));
+        localStorage.setItem('compare_order', JSON.stringify(columnOrder));
+        localStorage.setItem('compare_inds', JSON.stringify(selectedIndicators));
+        localStorage.setItem('compare_filters', JSON.stringify(filterValues));
+    } catch (_) {}
+    fetch(`/assortment/compare/settings/`, {
+        method: 'POST', headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    }).catch(() => {});
+}
+function loadSettings() {
+    return fetch(`/assortment/compare/settings/`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok && data.settings) {
+                const s = data.settings;
+                if (Array.isArray(s.column_order) && s.column_order.length) columnOrder = s.column_order;
+                if (Array.isArray(s.visible_columns) && s.visible_columns.length) visibleCols = s.visible_columns;
+                if (Array.isArray(s.indicators) && s.indicators.length) selectedIndicators = s.indicators;
+                if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
+            } else {
+                loadLocalFallback();
+            }
+        })
+        .catch(() => loadLocalFallback());
+}
+function loadLocalFallback() {
+    try {
+        const oc = JSON.parse(localStorage.getItem('compare_order') || 'null'); if (oc) columnOrder = oc;
+        const vc = JSON.parse(localStorage.getItem('compare_cols') || 'null'); if (vc) visibleCols = vc;
+        const ic = JSON.parse(localStorage.getItem('compare_inds') || 'null'); if (ic) selectedIndicators = ic;
+        const fc = JSON.parse(localStorage.getItem('compare_filters') || 'null'); if (fc) filterValues = fc;
+    } catch (_) {}
+}
+
+/* ---------- Data load ---------- */
+let _lastData = null;
+function loadComparison() {
+    if (selectedTaskIds.length < 2) return;
+    const params = new URLSearchParams({ task_ids: selectedTaskIds.join(',') });
+    if (selectedIndicators.length) params.set('indicators', selectedIndicators.join(','));
+    Object.entries(filterValues).forEach(([k, v]) => params.set(k, v));
+    fetch(`/assortment/compare/api/?${params}`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) { alert(data.error); return; }
+            _lastData = data;
+            if (data.filter_options) filterOptions = data.filter_options;
+            renderComparison(data);
+        })
+        .catch(err => alert('Ошибка загрузки'));
+}
+function renderComparisonFromLast() { if (_lastData) renderComparison(_lastData); }
+
+/* ---------- Render ---------- */
+let dragSrcKey = null;
+function buildHeader() {
+    const cols = getVisibleCols();
+    let html = '';
+    cols.forEach(c => {
+        html += `<th class="px-2 py-1.5 text-left border-b whitespace-nowrap relative col-draggable" draggable="true" data-key="${c.key}" style="${widthStyle(c.key)}">${c.label}<div class="th-resize" data-key="${c.key}"></div></th>`;
+    });
+    _lastData && _lastData.tasks.forEach(t => {
+        (selectedIndicators).forEach(indKey => {
+            const ind = (_lastData.indicators.find(x => x.key === indKey)) || { key: indKey, label: indKey };
+            html += `<th class="px-2 py-1.5 text-center border-b whitespace-nowrap bg-blue-50 text-[11px]" title="${ind.label}">#${t.id}<br><span class="text-gray-500">${ind.label}</span></th>`;
+        });
+    });
+    html += '</tr>';
+    document.getElementById('header-row').innerHTML = html;
+    attachDnD(); attachResize();
+}
+function attachDnD() {
+    document.querySelectorAll('#header-row th[data-key]').forEach(th => {
+        th.addEventListener('dragstart', e => { dragSrcKey = th.dataset.key; th.classList.add('col-dragging'); e.dataTransfer.effectAllowed = 'move'; });
+        th.addEventListener('dragend', () => { th.classList.remove('col-dragging'); document.querySelectorAll('#header-row th').forEach(x => x.classList.remove('col-drag-over')); });
+        th.addEventListener('dragover', e => { e.preventDefault(); th.classList.add('col-drag-over'); });
+        th.addEventListener('dragleave', () => th.classList.remove('col-drag-over'));
+        th.addEventListener('drop', e => {
+            e.preventDefault(); th.classList.remove('col-drag-over');
+            const targetKey = th.dataset.key;
+            if (!dragSrcKey || dragSrcKey === targetKey) return;
+            const from = columnOrder.indexOf(dragSrcKey), to = columnOrder.indexOf(targetKey);
+            columnOrder.splice(from, 1); columnOrder.splice(to, 0, dragSrcKey);
+            buildHeader(); saveSettings();
+        });
+    });
+}
+function attachResize() {
+    document.querySelectorAll('#header-row .th-resize').forEach(rz => {
+        rz.addEventListener('mousedown', e => {
+            e.preventDefault(); e.stopPropagation();
+            const th = rz.closest('th'); const startX = e.clientX; const startW = th.offsetWidth;
+            th.draggable = false; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none';
+            function mm(ev) {
+                const nw = Math.max(40, startW + (ev.clientX - startX));
+                columnWidths[th.dataset.key] = nw;
+                th.style.width = nw+'px'; th.style.minWidth = nw+'px'; th.style.maxWidth = nw+'px';
+                document.querySelectorAll(`td[data-col="${th.dataset.key}"]`).forEach(td => { td.style.width = nw+'px'; td.style.minWidth = nw+'px'; td.style.maxWidth = nw+'px'; });
+            }
+            function mu() {
+                document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu);
+                th.draggable = true; document.body.style.cursor = ''; document.body.style.userSelect = ''; saveSettings();
+            }
+            document.addEventListener('mousemove', mm); document.addEventListener('mouseup', mu);
+        });
+    });
+}
+function renderComparison(data) {
+    const container = document.getElementById('compare-container');
+    container.classList.remove('hidden');
+    const versionsDiv = document.getElementById('selected-versions');
+    versionsDiv.innerHTML = data.tasks.map(t =>
+        `<span class="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs">#${t.id} ${t.division} (${t.date})<br>Период: ${t.period || '—'} | Критерий: ${CRIT_LABELS[t.criterion] || t.criterion || '—'}</span>`
+    ).join('');
+
+    buildHeader();
+
+    const cols = getVisibleCols();
+    const tasks = data.tasks;
+    const indicators = data.indicators || [];
+    const chk = v => v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>';
+    const abcColor = abc => {
+        if (abc === 'A') return 'text-green-700 bg-green-50 font-bold';
+        if (abc === 'B') return 'text-yellow-600 bg-yellow-50 font-bold';
+        return 'text-red-600 bg-red-50 font-bold';
+    };
+    const fmt = v => {
+        if (v === null || v === undefined || v === '') return '-';
+        if (typeof v === 'boolean') return v ? '&#10003;' : '&#10007;';
+        if (typeof v === 'number') return v.toLocaleString('ru-RU');
+        return v;
+    };
+
+    let rows = '';
+    data.rows.forEach(r => {
+        rows += '<tr class="hover:bg-gray-50">';
+        cols.forEach(c => {
+            const v = r[c.key];
+            let html;
+            if (c.key === 'is_new' || c.key === 'flagship' || c.key === 'active_article') {
+                html = `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center">${chk(v)}</td>`;
+            } else if (c.key === 'name') {
+                const txt = (v || '-');
+                html = `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 max-w-[140px] truncate" title="${txt}">${txt.length > 28 ? txt.substring(0,28)+'...' : txt}</td>`;
+            } else {
+                html = `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 whitespace-nowrap">${v || '-'}</td>`;
+            }
+            rows += html;
+        });
+        tasks.forEach(t => {
+            const vals = r.values[String(t.id)] || {};
+            indicators.forEach(ind => {
+                const v = vals[ind.key];
+                const cls = 'px-2 py-1 text-center bg-blue-50';
+                if (ind.key === 'opt__abc_div' || ind.key === 'std__abc_div') {
+                    rows += `<td class="${cls}"><span class="px-1 rounded text-xs ${abcColor(v)}">${v || '-'}</span></td>`;
+                } else {
+                    rows += `<td class="${cls}">${fmt(v)}</td>`;
+                }
+            });
+        });
+        rows += '</tr>';
+    });
+    document.getElementById('compare-rows').innerHTML = rows;
+}
+
+/* ---------- Init ---------- */
+loadSettings().then(() => { /* settings applied; table rebuilt on compare */ });
+</script>
+{% endblock %}

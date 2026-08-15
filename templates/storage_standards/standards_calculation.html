@@ -1,0 +1,1170 @@
+{% extends "base.html" %}
+
+{% block title %}Расчет нормативов — Оптимизация #{{ task.id }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.sku-row-selected { background-color: #dbeafe !important; outline: 2px solid #3b82f6; }
+.sku-row-inactive { background-color: #f3f4f6 !important; color: #9ca3af; }
+.sku-row-inactive td { color: #9ca3af; }
+.th-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; user-select: none; }
+.th-resize:hover { background: rgba(59,130,246,0.4); }
+th.col-draggable { cursor: grab; }
+th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
+th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="flex flex-col" style="height: calc(100vh - 100px);">
+    <!-- Header -->
+    <div class="flex justify-between items-center mb-3 shrink-0">
+        <div class="flex items-center gap-2">
+            <a href="{% url 'assortment:task_detail' task.pk %}" class="text-blue-600 hover:text-blue-800 text-sm" title="Оптимизация"><i class="fas fa-arrow-left"></i> Оптимизация</a>
+            <span id="tab-norms" class="px-2 py-1 text-sm rounded-t border border-b-0 bg-white font-medium text-gray-800 cursor-pointer" onclick="switchTab('norms')">Нормативы</span>
+            <span id="tab-models" class="px-2 py-1 text-sm rounded-t border border-b-0 bg-gray-100 text-gray-500 cursor-pointer hover:text-gray-800" onclick="switchTab('models')">Модели</span>
+        </div>
+        <div class="flex items-center gap-2">
+            <button id="calc-btn" onclick="calculateStandards()" class="bg-orange-500 text-white px-3 py-1 rounded text-sm hover:bg-orange-600">
+                <i class="fas fa-calculator mr-1"></i> Рассчитать нормативы
+            </button>
+            <span id="calc-status" class="text-xs text-gray-400"></span>
+        </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 flex flex-wrap gap-1.5 items-center text-xs shrink-0">
+        <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48" data-filter>
+        <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center"></div>
+        <span id="row-count" class="text-gray-400 ml-auto"></span>
+        <div class="flex items-center gap-1">
+            <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
+            <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
+            <button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-1" title="Сбросить"><i class="fas fa-times"></i></button>
+        </div>
+    </div>
+
+    <!-- Filter picker -->
+    <div id="filter-picker" class="hidden bg-white border border-t-0 rounded-b shadow-lg p-3 mb-1">
+        <div class="flex flex-wrap gap-2" id="filter-checkboxes"></div>
+    </div>
+
+    <!-- Column picker -->
+    <div id="col-picker" class="hidden bg-white border border-t-0 rounded-b shadow-lg p-3 mb-1">
+        <div class="flex flex-wrap gap-2" id="col-checkboxes"></div>
+    </div>
+
+    <!-- Table -->
+    <div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
+        <div class="bg-white rounded-b shadow h-full">
+            <div id="table-container" class="h-full overflow-y-auto">
+                <table class="w-full text-xs">
+                    <thead class="bg-gray-100 sticky top-0 z-10">
+                        <tr id="header-row"></tr>
+                    </thead>
+                    <tbody id="sku-rows" class="divide-y divide-gray-50"></tbody>
+                </table>
+                <div id="loading" class="py-3 text-center text-gray-400 text-sm">Загрузка...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Models comparison matrix (tab) -->
+    <div id="models-panel" class="flex-1 min-h-0 overflow-hidden hidden flex-col bg-white rounded-b shadow">
+        <div class="flex items-center justify-between px-3 py-2 border-b shrink-0">
+            <h2 class="text-sm font-bold text-gray-700">Сравнение моделей прогноза (SKU × модель)</h2>
+            <div class="flex items-center gap-3">
+                <span id="models-rowcount" class="text-xs text-gray-400"></span>
+                <button onclick="togglePicker('model-col-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
+                <span id="models-updated" class="text-xs text-gray-400"></span>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 px-3 py-1.5 border-b text-xs shrink-0">
+            <input type="text" id="models-search" placeholder="Поиск по коду/названию..." class="border rounded px-2 py-1" oninput="modelMapeSearch()">
+            <span class="ml-auto text-gray-500">В строке: лучшая модель <span class="text-green-700 font-medium">зелёная</span>, худшая <span class="text-red-700 font-medium">красная</span></span>
+        </div>
+        <div id="models-scroll" class="flex-1 min-h-0 overflow-y-auto">
+            <table class="w-full text-xs">
+                <thead id="models-header" class="bg-gray-100 sticky top-0 z-10"></thead>
+                <tbody id="models-rows" class="divide-y divide-gray-50"></tbody>
+            </table>
+            <div id="models-loading" class="py-3 text-center text-gray-400 text-sm">Загрузка...</div>
+        </div>
+        <!-- Column picker for the models matrix -->
+        <div id="model-col-picker" class="hidden absolute right-2 mt-1 bg-white border shadow-lg rounded p-3 z-30 max-h-80 overflow-y-auto">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-semibold">Колонки матрицы</span>
+                <button onclick="togglePicker('model-col-picker')" class="text-gray-400 hover:text-gray-700">✕</button>
+            </div>
+            <div id="model-col-list" class="grid grid-cols-2 gap-x-4 gap-y-1"></div>
+            <div class="flex gap-2 mt-3">
+                <button onclick="modelColReset()" class="text-xs text-gray-500 hover:text-gray-800 underline">Сбросить</button>
+                <button onclick="modelColApply()" class="text-xs bg-blue-600 text-white px-2 py-1 rounded">Применить</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Resize handle -->
+    <div id="resize-handle" class="h-1.5 bg-gray-200 hover:bg-gray-300 cursor-row-resize flex items-center justify-center select-none shrink-0">
+        <div class="w-8 h-0.5 bg-gray-400 rounded"></div>
+    </div>
+
+    <!-- Bottom panel: sales + forecast chart -->
+    <div id="bottom-panel" class="shrink-0 bg-white border-t shadow-inner overflow-hidden flex flex-col" style="height: 220px;">
+        <div class="px-3 py-1 bg-gray-50 border-b flex items-center justify-between text-xs shrink-0">
+            <span class="font-semibold">Продажи и прогноз <span id="selected-sku-label" class="text-blue-600"></span></span>
+            <span id="chart-status" class="text-gray-400">Выберите артикул</span>
+        </div>
+        <div class="flex-1 p-2 min-h-0">
+            <canvas id="sales-chart"></canvas>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const TASK_ID = {{ task.id }};
+const PAGE_SIZE = 100;
+let currentPage = 1, totalPages = 1, loading = false;
+let currentSort = 'exchange_code', currentOrder = 'asc';
+let isSaved = false;
+
+// ---- Per-user settings state (loaded from server, fallback localStorage) ----
+let columnOrder = [];
+let visibleCols = [];
+let columnWidths = {};
+let activeFilters = [];
+let filterValues = {};
+
+const ALL_COLUMNS = [
+    { key: 'code', label: 'Код', sort: 'exchange_code', default: true },
+    { key: 'article', label: 'Артикул', sort: 'article', default: true },
+    { key: 'name', label: 'Наименование', sort: 'name', default: true },
+    { key: 'uom', label: 'Ед.изм', sort: 'uom', default: true },
+    { key: 'bl', label: 'Направление', sort: 'bl', default: true },
+    { key: 'pg', label: 'Группа', sort: 'pg', default: true },
+    { key: 'series', label: 'Серия', sort: 'series', default: true },
+    { key: 'size', label: 'Формат', sort: 'size', default: true },
+    { key: 'colour', label: 'Цвет', sort: 'colour', default: true },
+    { key: 'surface', label: 'Фактура', sort: 'surface', default: true },
+    { key: 'segment', label: 'Сегмент', sort: 'segment', default: true },
+    { key: 'shipping_place', label: 'Площадка отгр.', sort: 'shipping_place', default: true },
+    { key: 'is_new', label: 'Новинка', sort: 'is_new', default: true },
+    { key: 'selected', label: 'Матрица (кор.)', sort: 'selected', default: true, bool: true },
+    { key: 'auto_selected', label: 'Матрица (исх.)', sort: 'auto_selected', default: true, bool: true },
+    { key: 'abc_div', label: 'ABC', sort: 'abc_div', default: true },
+    { key: 'demand_type', label: 'Тип спроса', sort: 'demand_type', default: true },
+    { key: 'adi', label: 'ADI', sort: 'adi', default: true },
+    { key: 'cv2', label: 'CV²', sort: 'cv2', default: true },
+    { key: 'model', label: 'Модель', sort: 'model', default: true },
+    { key: 'mape', label: 'MAPE %', sort: 'mape', default: true },
+    { key: 'f1', label: 'Прогноз мес.1', sort: 'f1', default: true },
+    { key: 'f2', label: 'Прогноз мес.2', sort: 'f2', default: true },
+    { key: 'f3', label: 'Прогноз мес.3', sort: 'f3', default: true },
+    { key: 'avg_daily_sales', label: 'Среднедн. факт', sort: 'avg_daily_sales', default: true },
+    { key: 'avg_daily_forecast', label: 'Среднедн. прогноз', sort: 'avg_daily_forecast', default: true },
+    { key: 'sales_qty', label: 'Объём продаж (нат.)', sort: 'sales_qty', default: true },
+    { key: 'revenue', label: 'Выручка', sort: 'revenue', default: true },
+    { key: 'ss_method', label: 'Метод SS', sort: 'ss_method', default: true },
+    { key: 'rop', label: 'Точка заказа', sort: 'rop', default: true },
+    { key: 'safety_stock', label: 'Страх. запас', sort: 'safety_stock', default: true },
+    { key: 'max_stock', label: 'Макс. запас', sort: 'max_stock', default: true },
+    { key: 'lead_time_days', label: 'Lead Time (дни)', sort: 'lead_time_days', default: true },
+    { key: 'coverage_period_days', label: 'Покрытие (дни)', sort: 'coverage_period_days', default: true },
+    { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
+    { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
+    { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
+];
+
+const ALL_FILTERS = [
+    { key: 'f_article', label: 'Артикул', type: 'text' },
+    { key: 'f_series', label: 'Серия', type: 'text' },
+    { key: 'f_size', label: 'Формат', type: 'text' },
+    { key: 'f_bl', label: 'Направление', type: 'select', options: [] },
+    { key: 'f_pg', label: 'Группа', type: 'select', options: [] },
+    { key: 'f_uom', label: 'Ед.изм', type: 'select', options: [] },
+    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C'] },
+    { key: 'f_new', label: 'Новинка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_demand', label: 'Тип спроса', type: 'select', options: ['Smooth','Erratic','Intermittent','Lumpy'] },
+    { key: 'f_segment', label: 'Сегмент', type: 'select', options: [] },
+    { key: 'f_surface', label: 'Фактура', type: 'select', options: [] },
+    { key: 'f_colour', label: 'Цвет', type: 'select', options: [] },
+    { key: 'f_model', label: 'Модель прогноза', type: 'select', options: ['-', 'croston', 'holt', 'moving_average', 'sba', 'ses', 'simple_average', 'tsb', 'нет данных'] },
+    { key: 'f_shipping_place', label: 'Площадка отгр.', type: 'select', options: [] },
+    { key: 'f_boxes', label: 'Короб. отгр.', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_in_matrix', label: 'Матрица (кор.)', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_in_matrix_orig', label: 'Матрица (исх.)', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_ss_method', label: 'Метод SS', type: 'select', options: ['Статистический','Эмпирический','Не рассчитан'] },
+    { key: 'f_revenue', label: 'Выручка', type: 'number', minKey: 'f_revenue_min', maxKey: 'f_revenue_max' },
+    { key: 'f_qty', label: 'Объём продаж (нат.)', type: 'number', minKey: 'f_qty_min', maxKey: 'f_qty_max' },
+    // Filters mirrored from the optimization (assortment) tab
+    { key: 'f_active', label: 'Акт. ассортимент', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_collection', label: 'Коллекция', type: 'select', options: [] },
+    { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
+];
+
+// Default initial values
+function defaultState() {
+    columnOrder = ALL_COLUMNS.map(c => c.key);
+    visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
+    columnWidths = {};
+    activeFilters = ['f_bl', 'f_pg', 'f_abc'];
+    filterValues = {};
+}
+defaultState();
+
+function csrfToken() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; }
+
+function getVisibleColumns() {
+    ALL_COLUMNS.forEach(c => { if (!columnOrder.includes(c.key)) columnOrder.push(c.key); });
+    return columnOrder.filter(k => visibleCols.includes(k)).map(k => ALL_COLUMNS.find(c => c.key === k)).filter(Boolean);
+}
+
+function widthStyle(key) {
+    const w = columnWidths[key];
+    return w ? `width:${w}px;min-width:${w}px;max-width:${w}px;` : '';
+}
+
+function buildHeader() {
+    const cols = getVisibleColumns();
+    let html = '';
+    cols.forEach(c => {
+        const arrow = c.sort ? (c.sort === currentSort ? (currentOrder === 'asc' ? ' ▲' : ' ▼') : '') : '';
+        const click = c.sort ? ` onclick="sortBy('${c.sort}')"` : '';
+        const cls = c.sort ? 'cursor-pointer hover:bg-gray-200 select-none' : '';
+        html += `<th class="px-2 py-1 text-left border-b whitespace-nowrap relative col-draggable ${cls}" draggable="true" data-key="${c.key}" style="${widthStyle(c.key)}"${click}>
+            <span class="th-label">${c.label}${arrow}</span>
+            <div class="th-resize" data-key="${c.key}"></div>
+        </th>`;
+    });
+    document.getElementById('header-row').innerHTML = html;
+    attachHeaderDnD();
+    attachResize();
+}
+
+let dragSrcKey = null;
+// Horizontal scroll position to restore after a table re-render (sort/filter
+// wipes the tbody, which collapses the wide table and resets scrollLeft to 0).
+let restoreScrollLeft = null;
+function attachHeaderDnD() {
+    document.querySelectorAll('#header-row th[data-key]').forEach(th => {
+        th.addEventListener('dragstart', e => {
+            dragSrcKey = th.dataset.key;
+            th.classList.add('col-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', dragSrcKey); } catch (_) {}
+        });
+        th.addEventListener('dragend', () => {
+            th.classList.remove('col-dragging');
+            document.querySelectorAll('#header-row th').forEach(x => x.classList.remove('col-drag-over'));
+        });
+        th.addEventListener('dragover', e => { e.preventDefault(); th.classList.add('col-drag-over'); });
+        th.addEventListener('dragleave', () => th.classList.remove('col-drag-over'));
+        th.addEventListener('drop', e => {
+            e.preventDefault();
+            th.classList.remove('col-drag-over');
+            const targetKey = th.dataset.key;
+            if (!dragSrcKey || dragSrcKey === targetKey) return;
+            const from = columnOrder.indexOf(dragSrcKey);
+            const to = columnOrder.indexOf(targetKey);
+            columnOrder.splice(from, 1);
+            columnOrder.splice(to, 0, dragSrcKey);
+            buildHeader(); resetAndLoad(); saveSettings();
+        });
+    });
+}
+
+function attachResize() {
+    document.querySelectorAll('#header-row .th-resize').forEach(rz => {
+        rz.addEventListener('mousedown', e => {
+            e.preventDefault(); e.stopPropagation();
+            const th = rz.closest('th');
+            const startX = e.clientX;
+            const startW = th.offsetWidth;
+            th.draggable = false;
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+            function mm(ev) {
+                const nw = Math.max(40, startW + (ev.clientX - startX));
+                columnWidths[th.dataset.key] = nw;
+                th.style.width = nw + 'px'; th.style.minWidth = nw + 'px'; th.style.maxWidth = nw + 'px';
+                document.querySelectorAll(`td[data-col="${th.dataset.key}"]`).forEach(td => {
+                    td.style.width = nw + 'px'; td.style.minWidth = nw + 'px'; td.style.maxWidth = nw + 'px';
+                });
+            }
+            function mu() {
+                document.removeEventListener('mousemove', mm);
+                document.removeEventListener('mouseup', mu);
+                th.draggable = true;
+                document.body.style.cursor = ''; document.body.style.userSelect = '';
+                saveSettings();
+            }
+            document.addEventListener('mousemove', mm);
+            document.addEventListener('mouseup', mu);
+        });
+    });
+}
+
+function buildColumnPicker() {
+    document.getElementById('col-checkboxes').innerHTML = ALL_COLUMNS.map(c =>
+        `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="col-toggle" data-key="${c.key}" ${visibleCols.includes(c.key) ? 'checked' : ''}><span class="text-xs">${c.label}</span></label>`
+    ).join('');
+    document.querySelectorAll('.col-toggle').forEach(cb => {
+        cb.addEventListener('change', () => {
+            visibleCols = [...document.querySelectorAll('.col-toggle:checked')].map(el => el.dataset.key);
+            buildHeader(); resetAndLoad(); saveSettings();
+        });
+    });
+}
+
+function buildFilterPicker() {
+    document.getElementById('filter-checkboxes').innerHTML = ALL_FILTERS.map(f =>
+        `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="filt-toggle" data-key="${f.key}" ${activeFilters.includes(f.key) ? 'checked' : ''}><span class="text-xs">${f.label}</span></label>`
+    ).join('');
+    document.querySelectorAll('.filt-toggle').forEach(cb => {
+        cb.addEventListener('change', () => {
+            activeFilters = [...document.querySelectorAll('.filt-toggle:checked')].map(el => el.dataset.key);
+            buildDynamicFilters(); saveSettings();
+        });
+    });
+}
+
+function buildDynamicFilters() {
+    const container = document.getElementById('dynamic-filters');
+    if (activeFilters.length === 0) { container.innerHTML = ''; return; }
+    container.innerHTML = ALL_FILTERS.filter(f => activeFilters.includes(f.key)).map(f => {
+        if (f.type === 'text') return `<input type="text" id="${f.key}" placeholder="${f.label}..." value="${filterValues[f.key] || ''}" class="border rounded px-2 py-1 w-32" data-filter>`;
+        if (f.type === 'number') return `<span class="flex items-center gap-1"><span class="text-gray-500">${f.label}:</span><input type="number" id="${f.minKey}" placeholder="от" value="${filterValues[f.minKey] || ''}" class="border rounded px-1 py-1 w-20" data-filter><input type="number" id="${f.maxKey}" placeholder="до" value="${filterValues[f.maxKey] || ''}" class="border rounded px-1 py-1 w-20" data-filter></span>`;
+        const opts = f.options.map(o => `<option value="${o}" ${filterValues[f.key] === o ? 'selected' : ''}>${o}</option>`).join('');
+        return `<select id="${f.key}" class="border rounded px-1 py-1" data-filter><option value="">${f.label}</option>${opts}</select>`;
+    }).join('') + `<button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-1"><i class="fas fa-times text-xs"></i></button>`;
+    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+        if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') { resetAndLoad(); saveSettings(); } });
+        else el.addEventListener('change', () => { resetAndLoad(); saveSettings(); });
+    });
+}
+
+function togglePicker(id) {
+    ['filter-picker', 'col-picker'].forEach(p => { if (p !== id) document.getElementById(p).classList.add('hidden'); });
+    document.getElementById(id).classList.toggle('hidden');
+}
+
+function sortBy(field) {
+    if (currentSort === field) currentOrder = currentOrder === 'asc' ? 'desc' : 'asc';
+    else { currentSort = field; currentOrder = 'asc'; }
+    buildHeader(); resetAndLoad();
+}
+
+// Search box: reload on Enter (same behaviour as the assortment document page).
+document.getElementById('f-search')?.addEventListener('keydown', e => { if (e.key === 'Enter') resetAndLoad(); });
+
+function collectFilterValues() {
+    const vals = {};
+    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+        if (el.value !== undefined && el.value !== '') vals[el.id] = el.value;
+    });
+    return vals;
+}
+
+function saveSettings() {
+    const payload = {
+        column_order: columnOrder,
+        visible_columns: visibleCols,
+        column_widths: columnWidths,
+        active_filters: activeFilters,
+        filter_values: collectFilterValues(),
+    };
+    try {
+        localStorage.setItem('standards_cols', JSON.stringify(visibleCols));
+        localStorage.setItem('standards_filters', JSON.stringify(activeFilters));
+        localStorage.setItem('standards_order', JSON.stringify(columnOrder));
+        localStorage.setItem('standards_widths', JSON.stringify(columnWidths));
+    } catch (_) {}
+    fetch(`/storage-standards/settings/${TASK_ID}/`, {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    }).catch(() => {});
+}
+
+function loadSettings() {
+    return fetch(`/storage-standards/settings/${TASK_ID}/`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok && data.settings) {
+                const s = data.settings;
+                if (Array.isArray(s.column_order) && s.column_order.length) columnOrder = s.column_order;
+                if (Array.isArray(s.visible_columns) && s.visible_columns.length) visibleCols = s.visible_columns;
+                if (s.column_widths && typeof s.column_widths === 'object') columnWidths = s.column_widths;
+                if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
+                if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
+                if (Array.isArray(s.model_mape_columns) && s.model_mape_columns.length) mmVisibleCols = s.model_mape_columns;
+                else mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
+                if (Array.isArray(s.model_mape_col_order) && s.model_mape_col_order.length) mmColOrder = s.model_mape_col_order;
+                if (s.model_mape_col_widths && typeof s.model_mape_col_widths === 'object') mmColWidths = s.model_mape_col_widths;
+            } else {
+                loadLocalFallback();
+            }
+        })
+        .catch(() => loadLocalFallback());
+}
+function loadLocalFallback() {
+    try {
+        const oc = JSON.parse(localStorage.getItem('standards_order') || 'null'); if (oc) columnOrder = oc;
+        const vc = JSON.parse(localStorage.getItem('standards_cols') || 'null'); if (vc) visibleCols = vc;
+        const wd = JSON.parse(localStorage.getItem('standards_widths') || 'null'); if (wd) columnWidths = wd;
+        const af = JSON.parse(localStorage.getItem('standards_filters') || 'null'); if (af) activeFilters = af;
+        const moc = JSON.parse(localStorage.getItem('models_order') || 'null'); if (moc) mmColOrder = moc;
+        const mwd = JSON.parse(localStorage.getItem('models_widths') || 'null'); if (mwd) mmColWidths = mwd;
+        if (!mmVisibleCols || !mmVisibleCols.length) mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
+    } catch (_) {}
+}
+
+function buildParams() {
+    const p = new URLSearchParams();
+    p.set('page', currentPage); p.set('page_size', PAGE_SIZE);
+    p.set('sort', currentSort); p.set('order', currentOrder);
+    const v = document.getElementById('f-search')?.value?.trim();
+    if (v) p.set('search', v);
+    activeFilters.forEach(key => {
+        const f = ALL_FILTERS.find(x => x.key === key);
+        if (f && f.type === 'number') {
+            const mn = document.getElementById(f.minKey)?.value?.trim();
+            const mx = document.getElementById(f.maxKey)?.value?.trim();
+            if (mn) p.set(f.minKey, mn);
+            if (mx) p.set(f.maxKey, mx);
+        } else {
+            const el = document.getElementById(key);
+            if (el && el.value) {
+                let val = el.value.trim();
+                if (val === 'Да') val = 'yes';
+                else if (val === 'Нет') val = 'no';
+                else if (val === 'Статистический') val = 'statistical';
+                else if (val === 'Эмпирический') val = 'empirical';
+                else if (val === 'Не рассчитан') val = 'none';
+                p.set(key, val);
+            }
+        }
+    });
+    return p;
+}
+
+function abcColor(abc) {
+    if (abc === 'A') return 'text-green-700 bg-green-50 font-bold';
+    if (abc === 'B') return 'text-yellow-600 bg-yellow-50 font-bold';
+    return 'text-red-600 bg-red-50 font-bold';
+}
+function demandTypeColor(dt) {
+    if (dt === 'Smooth') return 'text-green-700 bg-green-50';
+    if (dt === 'Erratic') return 'text-yellow-600 bg-yellow-50';
+    if (dt === 'Intermittent') return 'text-orange-600 bg-orange-50';
+    return 'text-red-600 bg-red-50';
+}
+const SS_METHOD_LABEL = { statistical: 'Статистический', empirical: 'Эмпирический', none: 'Не рассчитан' };
+const SS_METHOD_COLOR = {
+    statistical: 'text-green-700 bg-green-50',
+    empirical: 'text-orange-600 bg-orange-50',
+    none: 'text-gray-500 bg-gray-100',
+};
+function ssMethodHtml(v) {
+    const label = SS_METHOD_LABEL[v] || (v || 'none');
+    const cls = SS_METHOD_COLOR[v] || SS_METHOD_COLOR['none'];
+    return `<span class="px-1 rounded ${cls}">${label}</span>`;
+}
+
+let selectedSkuId = null;
+let salesChart = null;
+
+function selectSku(skuId, skuName, el) {
+    document.querySelectorAll('.sku-row-selected').forEach(r => r.classList.remove('sku-row-selected'));
+    if (selectedSkuId === skuId) {
+        selectedSkuId = null;
+        document.getElementById('selected-sku-label').textContent = '';
+        if (salesChart) { salesChart.destroy(); salesChart = null; }
+        document.getElementById('chart-status').textContent = 'Выберите артикул';
+    } else {
+        selectedSkuId = skuId;
+        document.getElementById('selected-sku-label').textContent = '— ' + skuName;
+        el.closest('tr').classList.add('sku-row-selected');
+        loadSalesForecast();
+    }
+}
+
+function loadSalesForecast() {
+    if (!selectedSkuId) return;
+    document.getElementById('chart-status').textContent = 'Загрузка...';
+    fetch(`/storage-standards/from-assortment/${TASK_ID}/sales-forecast/?sku_id=${selectedSkuId}`)
+        .then(r => { if (!r.ok) throw new Error(); return r.json(); })
+        .then(data => {
+            document.getElementById('chart-status').textContent = data.uom ? `Ед.: ${data.uom}` : '';
+            renderSalesChart(data);
+        })
+        .catch(() => { document.getElementById('chart-status').textContent = 'Ошибка загрузки'; });
+}
+
+function renderSalesChart(data) {
+    if (!data.months || !data.months.length) {
+        document.getElementById('chart-status').textContent = 'Нет данных';
+        return;
+    }
+    const ctx = document.getElementById('sales-chart').getContext('2d');
+    if (salesChart) salesChart.destroy();
+    const labels = data.months.map(m => m.substring(2));
+    const colors = data.is_forecast.map(f => f ? 'rgba(249,115,22,0.7)' : 'rgba(59,130,246,0.6)');
+    const borderColors = data.is_forecast.map(f => f ? 'rgba(249,115,22,1)' : 'rgba(59,130,246,1)');
+    const orders = data.orders || [];
+    const maxOrders = data.max_orders || [];
+    salesChart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels: labels, datasets: [{ data: data.values, backgroundColor: colors, borderColor: borderColors, borderWidth: 1 }] },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        afterLabel: function (ctx) {
+                            const i = ctx.dataIndex;
+                            if (data.is_forecast && data.is_forecast[i]) return null;  // no order data for forecast
+                            const o = orders[i];
+                            const mo = maxOrders[i];
+                            const parts = [];
+                            if (o !== undefined) parts.push('Заказов: ' + (o != null ? o : '—'));
+                            if (mo !== undefined) parts.push('Max заказ: ' + (mo != null ? mo.toLocaleString('ru-RU', {maximumFractionDigits: 0}) : '—'));
+                            return parts.length ? parts : null;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: { ticks: { maxRotation: 45, font: { size: 9 } }, grid: { display: false } },
+                y: { beginAtZero: true, ticks: { font: { size: 9 } }, title: { display: !!data.uom, text: data.uom, font: { size: 10 } } }
+            }
+        }
+    });
+}
+
+function renderRow(r) {
+    const chk = v => v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>';
+    const cols = getVisibleColumns();
+    const isSelected = r.sku_id === selectedSkuId;
+    const inactive = !r.selected;
+    const nameEsc = (r.name || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    let html = `<tr class="hover:bg-blue-50 cursor-pointer ${isSelected ? 'sku-row-selected' : ''} ${inactive ? 'sku-row-inactive' : ''}" data-sku="${r.sku_id}" onclick="selectSku(${r.sku_id}, '${nameEsc}', this)">`;
+    cols.forEach(c => {
+        const wstyle = widthStyle(c.key);
+        const tdAttr = `style="${wstyle}" data-col="${c.key}"`;
+        const v = r[c.key];
+        if (c.key === 'abc_div') html += `<td class="px-2 py-1 text-center" ${tdAttr}><span class="px-1 rounded ${abcColor(v)}">${v}</span></td>`;
+        else if (c.key === 'demand_type') html += `<td class="px-2 py-1 text-center" ${tdAttr}><span class="px-1 rounded ${demandTypeColor(v)}">${v}</span></td>`;
+        else if (c.key === 'ss_method') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${ssMethodHtml(v)}</td>`;
+        else if (c.key === 'is_new') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${chk(v)}</td>`;
+        else if (c.key === 'allowed_shipment_in_boxes' || c.key === 'flagship_collection' ||
+                 c.key === 'discontinued' || c.key === 'made_to_order' || c.key === 'is_active' ||
+                 c.key === 'selected' || c.key === 'manually_corrected' || c.key === 'auto_selected') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${chk(v)}</td>`;
+        else if (c.key === 'name') { const t = (v || '-'); html += `<td class="px-2 py-1 max-w-[150px] truncate" title="${t}" ${tdAttr}>${t.length > 30 ? t.substring(0, 30) + '...' : t}</td>`; }
+        else if (['adi','cv2','mape','f1','f2','f3','rop','safety_stock','max_stock','revenue','sales_qty'].includes(c.key)) html += `<td class="px-2 py-1 text-right whitespace-nowrap" ${tdAttr}>${v !== undefined && v !== null ? v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : '-'}</td>`;
+        else html += `<td class="px-2 py-1 whitespace-nowrap" ${tdAttr}>${v || '-'}</td>`;
+    });
+    html += '</tr>';
+    return html;
+}
+
+function loadPage(pinSku) {
+    if (loading) return;
+    if (pinSku) {
+        // Soft-pin: reset and jump straight to the page holding the selected SKU
+        document.getElementById('sku-rows').innerHTML = '';
+        currentPage = 1;
+    }
+    loading = true;
+    document.getElementById('loading').style.display = '';
+    const url = `/storage-standards/from-assortment/${TASK_ID}/api/?${buildParams()}${pinSku ? '&pin_sku=' + encodeURIComponent(pinSku) : ''}`;
+    fetch(url)
+        .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        .then(data => {
+            totalPages = data.pages || 1;
+            const tbody = document.getElementById('sku-rows');
+            data.rows.forEach(r => tbody.insertAdjacentHTML('beforeend', renderRow(r)));
+            loading = false;
+            document.getElementById('loading').style.display = currentPage >= totalPages ? 'none' : '';
+            const c = data.counts || {auto_selected: 0, selected: 0, grand: data.total};
+            document.getElementById('row-count').textContent = `${c.auto_selected} / ${c.selected} / ${c.grand}`;
+            if (pinSku && data.pin_page) currentPage = data.pin_page + 1; else currentPage++;
+            // Restore horizontal scroll position after a re-render (sort/filter
+            // collapsed the wide table and reset scrollLeft to 0).
+            const tc = document.getElementById('table-container');
+            if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }
+            if (data.total === 0) {
+                document.getElementById('loading').innerHTML = 'Нет данных. Нажмите "Рассчитать нормативы" для запуска расчёта.';
+                document.getElementById('loading').style.display = '';
+            }
+            // After a pin-jump, highlight + scroll the selected row into view
+            if (pinSku) scrollRowToSelected('sku-rows');
+        })
+        .catch(() => { loading = false; document.getElementById('loading').textContent = 'Ошибка'; });
+}
+
+function resetAndLoad() {
+    const tc = document.getElementById('table-container');
+    restoreScrollLeft = tc ? tc.scrollLeft : null;
+    currentPage = 1; totalPages = 1;
+    document.getElementById('sku-rows').innerHTML = '';
+    loadPage();
+}
+
+function resetFilters() {
+    document.querySelectorAll('[data-filter]').forEach(el => el.value = '');
+    resetAndLoad(); saveSettings();
+}
+
+function calculateStandards() {
+    const btn = document.getElementById('calc-btn');
+    const status = document.getElementById('calc-status');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Расчёт...';
+    status.textContent = '';
+    fetch(`/storage-standards/from-assortment/${TASK_ID}/calculate/`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.ok) {
+            status.textContent = `Готово: ${data.count} SKU`;
+            status.className = 'text-xs text-green-600';
+            resetAndLoad();
+        } else {
+            status.textContent = 'Ошибка: ' + (data.error || 'неизвестно');
+            status.className = 'text-xs text-red-600';
+        }
+    })
+    .catch(err => {
+        status.textContent = 'Ошибка сети';
+        status.className = 'text-xs text-red-600';
+    })
+    .finally(() => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-calculator mr-1"></i> Рассчитать нормативы';
+    });
+}
+
+function recalculate() {
+    if (!confirm('Пересчитать нормативы?')) return;
+    currentPage = 1; totalPages = 1;
+    document.getElementById('sku-rows').innerHTML = '';
+    const p = buildParams();
+    p.set('recalculate', 'true');
+    loading = true;
+    document.getElementById('loading').style.display = '';
+    fetch(`/storage-standards/from-assortment/${TASK_ID}/api/?${p}`)
+        .then(r => r.json())
+        .then(data => {
+            totalPages = data.pages;
+            isSaved = data.saved;
+            document.getElementById('save-status').textContent = 'Пересчитано';
+            const tbody = document.getElementById('sku-rows');
+            data.rows.forEach(r => tbody.insertAdjacentHTML('beforeend', renderRow(r)));
+            loading = false;
+            document.getElementById('loading').style.display = 'none';
+            const c = data.counts || {auto_selected: 0, selected: 0, grand: data.total};
+            document.getElementById('row-count').textContent = `${c.auto_selected} / ${c.selected} / ${c.grand}`;
+            currentPage++;
+        })
+        .catch(() => { loading = false; document.getElementById('loading').textContent = 'Ошибка'; });
+}
+
+// ---- Infinite scroll for the norms table ----
+document.getElementById('table-container')?.addEventListener('scroll', function() {
+    if (this.scrollTop + this.clientHeight >= this.scrollHeight - 200) loadPage();
+});
+
+// ---- Model comparison matrix (SKU x model MAPE) ----
+function switchTab(tab) {
+    const normsTab = document.getElementById('tab-norms');
+    const modelsTab = document.getElementById('tab-models');
+    const mainPanel = document.getElementById('main-panel');
+    const modelsPanel = document.getElementById('models-panel');
+    if (tab === 'models') {
+        normsTab.className = 'px-2 py-1 text-sm rounded-t border border-b-0 bg-gray-100 text-gray-500 cursor-pointer hover:text-gray-800';
+        modelsTab.className = 'px-2 py-1 text-sm rounded-t border border-b-0 bg-white font-medium text-gray-800 cursor-pointer';
+        mainPanel.classList.add('hidden');
+        modelsPanel.classList.remove('hidden');
+        modelsPanel.classList.add('flex', 'flex-col');
+        // If the selected SKU isn't already loaded, jump the models sheet to its
+        // page (soft-pin) so it becomes visible; otherwise just highlight it.
+        if (selectedSkuId && !document.querySelector(`#models-rows tr[data-sku="${selectedSkuId}"]`)) {
+            loadModelMape(true, selectedSkuId);
+        } else {
+            loadModelMape(true);
+            if (selectedSkuId) markModelRowSelected();
+        }
+    } else {
+        modelsTab.className = 'px-2 py-1 text-sm rounded-t border border-b-0 bg-gray-100 text-gray-500 cursor-pointer hover:text-gray-800';
+        normsTab.className = 'px-2 py-1 text-sm rounded-t border border-b-0 bg-white font-medium text-gray-800 cursor-pointer';
+        modelsPanel.classList.add('hidden');
+        modelsPanel.classList.remove('flex', 'flex-col');
+        mainPanel.classList.remove('hidden');
+        // If the selected SKU isn't on the currently loaded norms page, jump to
+        // its page (soft-pin, preserving sort/filters); else just highlight + scroll.
+        if (selectedSkuId && !document.querySelector(`#sku-rows tr[data-sku="${selectedSkuId}"]`)) {
+            loadPage(selectedSkuId);
+        } else if (selectedSkuId) {
+            scrollRowToSelected('sku-rows');
+        }
+    }
+}
+
+// All columns available in the matrix (base + 8 model MAPE cells).
+const MODEL_MAPE_COLS = [
+    { key: 'exchange_code', label: 'Код', default: true },
+    { key: 'article', label: 'Артикул', default: true },
+    { key: 'name', label: 'Наименование', default: true },
+    { key: 'product_group', label: 'Группа', default: true },
+    { key: 'business_line', label: 'Бизнес-направление', default: true },
+    { key: 'abc_div', label: 'ABC', default: true },
+    { key: 'period_sales_qty', label: 'Объём', default: true },
+    { key: 'period_revenue', label: 'Выручка', default: true },
+    { key: 'demand_type', label: 'Тип спроса', default: true },
+    { key: 'adi', label: 'ADI', default: true },
+    { key: 'cv2', label: 'CV²', default: true },
+    { key: 'coverage_period_days', label: 'Покрытие (дни)', default: true },
+    { key: 'safety_stock', label: 'Страх. запас', default: true },
+    { key: 'reorder_point', label: 'Точка заказа', default: true },
+    { key: 'max_stock', label: 'Макс. запас', default: true },
+    { key: 'demand_share', label: 'Доля спроса', default: true },
+    { key: 'lead_time_days', label: 'Lead Time (дни)', default: false },
+    { key: 'avg_daily_sales', label: 'Среднедн. продажи', default: false },
+    { key: 'avg_daily_forecast', label: 'Среднедн. прогноз', default: false },
+    { key: 'forecast_m1', label: 'Прогноз мес.1', default: false },
+    { key: 'forecast_m2', label: 'Прогноз мес.2', default: false },
+    { key: 'forecast_m3', label: 'Прогноз мес.3', default: false },
+    { key: 'user_safety_stock', label: 'SS (ручн.)', default: false },
+    { key: 'user_reorder_point', label: 'ROP (ручн.)', default: false },
+    { key: 'user_max_stock', label: 'Макс (ручн.)', default: false },
+    { key: 'ss_method', label: 'Метод SS', default: false },
+    { key: 'collection', label: 'Коллекция', default: false },
+    { key: 'series', label: 'Серия', default: false },
+    { key: 'collection_year', label: 'Год коллекции', default: false },
+    { key: 'size', label: 'Размер', default: false },
+    { key: 'colour', label: 'Цвет', default: false },
+    { key: 'surface_type', label: 'Тип поверхности', default: false },
+    { key: 'price_segment', label: 'Ценовой сегмент', default: false },
+    { key: 'shipping_place', label: 'Место отгрузки', default: false },
+    { key: 'package_type', label: 'Тип упаковки', default: false },
+    { key: 'unit_of_measure', label: 'Ед. измерения', default: false },
+    { key: 'is_new', label: 'Новинка', default: false, bool: true },
+    { key: 'flagship_collection', label: 'Флагманская коллекция', default: false, bool: true },
+    { key: 'discontinued', label: 'Снят с производства', default: false, bool: true },
+    { key: 'made_to_order', label: 'Под заказ', default: false, bool: true },
+    { key: 'is_active', label: 'Активный', default: false, bool: true },
+    { key: 'allowed_shipment_in_boxes', label: 'Отгрузка в коробках', default: false, bool: true },
+    { key: 'selected', label: 'Матрица (кор.)', default: true, bool: true },
+    { key: 'auto_selected', label: 'Матрица (исх.)', default: true, bool: true },
+    { key: 'simple_average', label: 'Простое среднее', default: true, model: true },
+    { key: 'moving_average', label: 'Скользящее среднее', default: true, model: true },
+    { key: 'ses', label: 'SES', default: true, model: true },
+    { key: 'holt', label: 'Холт', default: true, model: true },
+    { key: 'holt_winters', label: 'Холт-Винтерс', default: true, model: true },
+    { key: 'croston', label: 'Кроутон', default: true, model: true },
+    { key: 'sba', label: 'SBA', default: true, model: true },
+    { key: 'tsb', label: 'TSB', default: true, model: true },
+];
+
+const MODEL_LABELS = {
+    'simple_average': 'Простое среднее', 'moving_average': 'Скользящее среднее',
+    'ses': 'SES', 'holt': 'Холт', 'holt_winters': 'Холт-Винтерс',
+    'croston': 'Кроутон', 'sba': 'SBA', 'tsb': 'TSB',
+};
+
+function fmtNum(v) {
+    if (v === null || v === undefined || v === '') return '';
+    return Number(v).toLocaleString('ru-RU', { maximumFractionDigits: (Math.abs(v) < 10 ? 2 : 0) });
+}
+
+let mmSort = 'period_sales_qty';
+let mmOrder = 'desc';
+let mmLoading = false;
+let mmPage = 1;
+let mmTotalPages = 1;
+let mmModels = [];
+let mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
+let mmColOrder = [];
+let mmColWidths = {};
+
+function modelColDef(key) { return MODEL_MAPE_COLS.find(c => c.key === key); }
+
+function mmEffectiveCols() {
+    // Ordered list of column keys: base columns in mmColOrder, then any base
+    // columns toggled on later (not yet in mmColOrder) in their default order,
+    // then model columns in MODEL_ORDER.
+    const allBase = MODEL_MAPE_COLS.filter(c => !c.model).map(c => c.key);
+    let order = mmColOrder.length ? mmColOrder.slice() : allBase.slice();
+    const extra = allBase.filter(k => !order.includes(k));
+    order = order.concat(extra);
+    let base = order.filter(k => mmVisibleCols.includes(k));
+    let models = mmModels.filter(m => mmVisibleCols.includes(m));
+    return base.concat(models);
+}
+
+function modelMapeSearch() { loadModelMape(true); }
+
+function loadModelMape(reset, pinSku) {
+    if (mmLoading) return;
+    if (reset || pinSku) { mmPage = 1; }
+    mmLoading = true;
+    const search = document.getElementById('models-search').value.trim();
+    const scroll = document.getElementById('models-scroll');
+    scroll.querySelector('#models-loading').style.display = '';
+    const p = new URLSearchParams({ sort: mmSort, order: mmOrder, page: mmPage, page_size: 150 });
+    if (search) p.set('search', search);
+    if (pinSku) p.set('pin_sku', pinSku);
+    // Share the SAME filters as the norms tab (activeFilters is a shared global),
+    // so selections made on the norms tab also narrow the models sheet.
+    activeFilters.forEach(key => {
+        const f = ALL_FILTERS.find(x => x.key === key);
+        if (f && f.type === 'number') {
+            const mn = document.getElementById(f.minKey)?.value?.trim();
+            const mx = document.getElementById(f.maxKey)?.value?.trim();
+            if (mn) p.set(f.minKey, mn);
+            if (mx) p.set(f.maxKey, mx);
+        } else {
+            const el = document.getElementById(key);
+            if (el && el.value) {
+                let val = el.value.trim();
+                if (val === 'Да') val = 'yes';
+                else if (val === 'Нет') val = 'no';
+                else if (val === 'Статистический') val = 'statistical';
+                else if (val === 'Эмпирический') val = 'empirical';
+                else if (val === 'Не рассчитан') val = 'none';
+                p.set(key, val);
+            }
+        }
+    });
+    fetch(`/storage-standards/from-assortment/${TASK_ID}/model-mape/?${p}`)
+        .then(r => r.json())
+        .then(data => {
+            mmModels = data.models || [];
+            mmTotalPages = data.pages || 1;
+            const rows = data.rows || [];
+            if (mmPage === 1) {
+                currentModelRows = rows;
+                renderModelMapeHeader();
+                renderModelMapeRows(rows);
+                // Bring the selected SKU into view when returning to the Models tab
+                // (or after a pin-jump)
+                if ((selectedSkuId && !document.getElementById('models-panel').classList.contains('hidden')) || pinSku) {
+                    scrollRowToSelected('models-rows');
+                }
+            } else {
+                currentModelRows = currentModelRows.concat(rows);
+                appendModelMapeRows(rows);
+            }
+            document.getElementById('models-updated').textContent =
+                data.updated_at ? 'обновлено: ' + data.updated_at.replace('T', ' ').slice(0, 16) : '';
+            document.getElementById('models-rowcount').textContent = `${data.total} SKU`;
+            scroll.querySelector('#models-loading').style.display = (mmPage >= mmTotalPages) ? 'none' : '';
+            mmLoading = false;
+        })
+        .catch(() => {
+            if (mmPage === 1) document.getElementById('models-rows').innerHTML = '<tr><td class="p-3 text-center text-red-600">Ошибка загрузки</td></tr>';
+            scroll.querySelector('#models-loading').style.display = 'none';
+            mmLoading = false;
+        });
+}
+
+function renderModelMapeHeader() {
+    const cols = mmEffectiveCols();
+    // Seed the persisted order from the full base-column list so drag-reorder
+    // and later-toggled columns both behave correctly.
+    if (!mmColOrder.length) mmColOrder = MODEL_MAPE_COLS.filter(c => !c.model).map(c => c.key);
+    const widthStyle = (k) => mmColWidths[k] ? `width:${mmColWidths[k]}px;min-width:${mmColWidths[k]}px;max-width:${mmColWidths[k]}px;` : '';
+    let html = '<tr>';
+    cols.forEach(c => {
+        const label = modelColDef(c)?.label || (MODEL_LABELS[c] || c);
+        const arrow = (mmSort === c) ? (mmOrder === 'asc' ? ' ▲' : ' ▼') : '';
+        const align = modelColDef(c)?.model ? 'text-right' : 'text-left';
+        html += `<th class="px-2 py-1 ${align} cursor-pointer select-none whitespace-nowrap relative col-draggable" draggable="true" data-key="${c}" data-col="${c}" style="${widthStyle(c)}" onclick="mmSetSort('${c}')">
+            <span class="th-label">${label}${arrow}</span>
+            <div class="th-resize" data-key="${c}" data-col="${c}"></div>
+        </th>`;
+    });
+    html += '</tr>';
+    document.getElementById('models-header').innerHTML = html;
+    attachModelDnD();
+    attachModelResize();
+}
+
+let mmDragSrcKey = null;
+function attachModelDnD() {
+    document.querySelectorAll('#models-header th[data-key]').forEach(th => {
+        th.addEventListener('dragstart', e => {
+            mmDragSrcKey = th.dataset.key;
+            th.classList.add('col-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', mmDragSrcKey); } catch (_) {}
+        });
+        th.addEventListener('dragend', () => {
+            th.classList.remove('col-dragging');
+            document.querySelectorAll('#models-header th').forEach(x => x.classList.remove('col-drag-over'));
+        });
+        th.addEventListener('dragover', e => { e.preventDefault(); th.classList.add('col-drag-over'); });
+        th.addEventListener('dragleave', () => th.classList.remove('col-drag-over'));
+        th.addEventListener('drop', e => {
+            e.preventDefault();
+            th.classList.remove('col-drag-over');
+            const targetKey = th.dataset.key;
+            if (!mmDragSrcKey || mmDragSrcKey === targetKey) return;
+            // Only reorder base (non-model) columns; models keep their fixed order.
+            if (modelColDef(mmDragSrcKey)?.model || modelColDef(targetKey)?.model) return;
+            const from = mmColOrder.indexOf(mmDragSrcKey);
+            const to = mmColOrder.indexOf(targetKey);
+            if (from < 0 || to < 0) return;
+            mmColOrder.splice(from, 1);
+            mmColOrder.splice(to, 0, mmDragSrcKey);
+            saveModelLayout();
+            renderModelMapeHeader();
+            renderModelMapeRows(currentModelRows);
+        });
+    });
+}
+
+function attachModelResize() {
+    document.querySelectorAll('#models-header .th-resize').forEach(rz => {
+        rz.addEventListener('mousedown', e => {
+            e.preventDefault(); e.stopPropagation();
+            const th = rz.closest('th');
+            const startX = e.clientX;
+            const startW = th.offsetWidth;
+            th.draggable = false;
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+            function mm(ev) {
+                const nw = Math.max(40, startW + (ev.clientX - startX));
+                mmColWidths[th.dataset.key] = nw;
+                th.style.width = nw + 'px'; th.style.minWidth = nw + 'px'; th.style.maxWidth = nw + 'px';
+                document.querySelectorAll(`#models-table td[data-col="${th.dataset.key}"]`).forEach(td => {
+                    td.style.width = nw + 'px'; td.style.minWidth = nw + 'px'; td.style.maxWidth = nw + 'px';
+                });
+            }
+            function mu() {
+                document.removeEventListener('mousemove', mm);
+                document.removeEventListener('mouseup', mu);
+                th.draggable = true;
+                document.body.style.cursor = ''; document.body.style.userSelect = '';
+                saveModelLayout();
+            }
+            document.addEventListener('mousemove', mm);
+            document.addEventListener('mouseup', mu);
+        });
+    });
+}
+
+function saveModelLayout() {
+    try {
+        localStorage.setItem('models_order', JSON.stringify(mmColOrder));
+        localStorage.setItem('models_widths', JSON.stringify(mmColWidths));
+    } catch (_) {}
+    fetch(`/storage-standards/settings/${TASK_ID}/`, {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            model_mape_columns: mmVisibleCols,
+            model_mape_col_order: mmColOrder,
+            model_mape_col_widths: mmColWidths,
+        })
+    }).catch(() => {});
+}
+
+function mmSetSort(key) {
+    if (mmSort === key) mmOrder = (mmOrder === 'asc') ? 'desc' : 'asc';
+    else { mmSort = key; mmOrder = (key === 'period_sales_qty' || key === 'period_revenue') ? 'desc' : 'asc'; }
+    loadModelMape(true);
+}
+
+function rowColorForMape(values) {
+    const finite = values.filter(v => v !== null && v !== undefined);
+    if (!finite.length) return {};
+    const min = Math.min(...finite), max = Math.max(...finite);
+    const colorOf = {};
+    finite.forEach(v => {
+        let idx = (max === min) ? 0 : (v - min) / (max - min);
+        const hue = 120 * (1 - idx);
+        colorOf[v] = `hsl(${hue.toFixed(0)}, 55%, 90%)`;
+    });
+    return colorOf;
+}
+
+function renderModelMapeRows(rows) {
+    currentModelRows = rows || [];
+    const tbody = document.getElementById('models-rows');
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td class="p-3 text-center text-gray-400">Нет данных. Нажмите «Рассчитать нормативы».</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map(r => modelMapeRowHtml(r)).join('');
+}
+
+function appendModelMapeRows(rows) {
+    if (!rows || !rows.length) return;
+    const tbody = document.getElementById('models-rows');
+    tbody.insertAdjacentHTML('beforeend', rows.map(r => modelMapeRowHtml(r)).join(''));
+}
+
+function mmChk(v) { return v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>'; }
+
+function modelMapeRowHtml(r) {
+    const cols = mmEffectiveCols();
+    const modelKeys = cols.filter(k => modelColDef(k)?.model);
+    const mapeColors = rowColorForMape(modelKeys.map(k => r.mapes[k]));
+    const isSelected = r.sku_id === selectedSkuId;
+    const inactive = !r.selected;
+    let html = `<tr class="hover:bg-gray-50 cursor-pointer ${isSelected ? 'sku-row-selected' : ''} ${inactive ? 'sku-row-inactive' : ''}" data-sku="${r.sku_id}" onclick="selectSku(${r.sku_id}, '${(r.name || '').replace(/'/g, "\\'")}', this)">`;
+    cols.forEach(c => {
+        const w = mmColWidths[c];
+        const ws = w ? ` data-col="${c}" style="width:${w}px;min-width:${w}px;max-width:${w}px;"` : ` data-col="${c}"`;
+        const def = modelColDef(c);
+        if (def?.model) {
+            const v = r.mapes[c];
+            if (v === null || v === undefined) html += `<td class="px-2 py-1 text-right text-gray-300"${ws}>н/д</td>`;
+            else html += `<td class="px-2 py-1 text-right font-mono"${ws} style="${w ? '' : ''}background:${mapeColors[v] || 'hsl(120,55%,90%)'}">${v.toFixed(2)}%</td>`;
+        } else if (c === 'abc_div') {
+            html += `<td class="px-2 py-1 text-center"${ws}><span class="px-1 rounded ${abcColor(r.abc_div)}">${r.abc_div}</span></td>`;
+        } else if (c === 'period_sales_qty' || c === 'period_revenue' || c === 'adi' || c === 'cv2' || c === 'safety_stock' || c === 'reorder_point' || c === 'max_stock' || c === 'demand_share') {
+            html += `<td class="px-2 py-1 text-right whitespace-nowrap"${ws}>${fmtNum(r[c])}</td>`;
+        } else if (c === 'coverage_period_days') {
+            html += `<td class="px-2 py-1 text-center"${ws}>${r.coverage_period_days}</td>`;
+        } else if (c === 'demand_type') {
+            html += `<td class="px-2 py-1 text-center"${ws}><span class="px-1 rounded ${demandTypeColor(r.demand_type)}">${r.demand_type}</span></td>`;
+        } else if (c === 'name') {
+            const t = (r.name || '-');
+            html += `<td class="px-2 py-1 max-w-[180px] truncate"${ws} title="${t}">${t.length > 30 ? t.substring(0, 30) + '...' : t}</td>`;
+        } else if (c === 'is_new' || c === 'selected' || c === 'auto_selected' || def?.bool) {
+            const v = r[c];
+            html += `<td class="px-2 py-1 text-center"${ws}>${mmChk(v)}</td>`;
+        } else if (c === 'lead_time_days' || c === 'avg_daily_sales' || c === 'avg_daily_forecast' || c === 'forecast_m1' || c === 'forecast_m2' || c === 'forecast_m3' || c === 'user_safety_stock' || c === 'user_reorder_point' || c === 'user_max_stock') {
+            const v = r[c];
+            html += `<td class="px-2 py-1 text-right whitespace-nowrap"${ws}>${v === null || v === undefined ? '' : fmtNum(v)}</td>`;
+        } else if (c === 'collection_year') {
+            html += `<td class="px-2 py-1 text-center"${ws}>${r[c] !== null && r[c] !== undefined && r[c] !== '' ? r[c] : ''}</td>`;
+        } else if (c === 'exchange_code' || c === 'article') {
+            html += `<td class="px-2 py-1 font-mono whitespace-nowrap"${ws}>${r[c] !== null && r[c] !== undefined ? r[c] : '-'}</td>`;
+        } else if (c === 'collection' || c === 'series' || c === 'colour' || c === 'size' || c === 'surface_type' || c === 'price_segment' || c === 'shipping_place' || c === 'package_type' || c === 'unit_of_measure' || c === 'business_line' || c === 'product_group' || c === 'ss_method') {
+            const t = (r[c] === null || r[c] === undefined) ? '' : String(r[c]);
+            html += `<td class="px-2 py-1 whitespace-nowrap"${ws} title="${t}">${t.length > 24 ? t.substring(0, 24) + '…' : t}</td>`;
+        } else {
+            const t = (r[c] === null || r[c] === undefined) ? '-' : r[c];
+            html += `<td class="px-2 py-1 whitespace-nowrap"${ws}>${t}</td>`;
+        }
+    });
+    html += '</tr>';
+    return html;
+}
+
+function markModelRowSelected() {
+    if (currentModelRows.length) renderModelMapeRows(currentModelRows);
+}
+
+// Scroll the currently selected SKU's row into view (frontend-only: the row
+// stays in its sorted position, we just bring it on screen and it is already
+// highlighted via the .sku-row-selected class set by renderRow/modelMapeRowHtml).
+// For the Norms tab the table is NOT re-rendered on tab switch, so we also
+// refresh the highlight class on the already-loaded row (matched by data-sku).
+function scrollRowToSelected(tbodyId) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody) return;
+    if (tbodyId === 'sku-rows') {
+        tbody.querySelectorAll('tr.sku-row-selected').forEach(r => r.classList.remove('sku-row-selected'));
+        if (selectedSkuId) {
+            const sel = tbody.querySelector(`tr[data-sku="${selectedSkuId}"]`);
+            if (sel) sel.classList.add('sku-row-selected');
+        }
+    }
+    const row = tbody.querySelector('tr.sku-row-selected') || tbody.querySelector(`tr[data-sku="${selectedSkuId}"]`);
+    if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+// ---- Column picker for the matrix ----
+function buildModelColPicker() {
+    const list = document.getElementById('model-col-list');
+    if (!list) return;
+    list.innerHTML = MODEL_MAPE_COLS.map(c => {
+        const checked = mmVisibleCols.includes(c.key) ? 'checked' : '';
+        return `<label class="flex items-center gap-2 cursor-pointer text-sm"><input type="checkbox" class="model-col-toggle" data-key="${c.key}" ${checked}><span>${c.label}</span></label>`;
+    }).join('');
+    list.querySelectorAll('.model-col-toggle').forEach(cb => {
+        cb.addEventListener('change', () => modelColApply());
+    });
+}
+
+function modelColApply() {
+    mmVisibleCols = [...document.querySelectorAll('.model-col-toggle:checked')].map(el => el.dataset.key);
+    saveModelCols();
+    togglePicker('model-col-picker');
+    renderModelMapeHeader();
+    renderModelMapeRows(currentModelRows);
+}
+
+function modelColReset() {
+    mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
+    mmColOrder = [];
+    mmColWidths = {};
+    buildModelColPicker();
+    saveModelLayout();
+    renderModelMapeHeader();
+    renderModelMapeRows(currentModelRows);
+}
+
+let currentModelRows = [];
+
+function saveModelCols() {
+    saveModelLayout();
+}
+
+document.getElementById('models-scroll')?.addEventListener('scroll', function () {
+    if (this.scrollTop + this.clientHeight >= this.scrollHeight - 250) {
+        if (!mmLoading && mmPage < mmTotalPages) { mmPage++; loadModelMape(false); }
+    }
+});
+
+// ---- Init: load settings from server, then build UI ----
+loadSettings().then(() => {
+    buildHeader();
+    buildColumnPicker();
+    buildModelColPicker();
+    buildFilterPicker();
+    fetch(`/storage-standards/from-assortment/${TASK_ID}/filters/`)
+        .then(r => r.json())
+        .then(opts => {
+            ALL_FILTERS.forEach(f => { if (f.type === 'select' && opts[f.key.replace('f_', '')]) f.options = opts[f.key.replace('f_', '')]; });
+            buildDynamicFilters();
+        })
+        .catch(() => buildDynamicFilters());
+    loadPage();
+});
+
+// Drag resize for bottom panel
+(function() {
+    const handle = document.getElementById('resize-handle');
+    const bottomPanel = document.getElementById('bottom-panel');
+    let dragging = false, startY = 0, startH = 0;
+    handle.addEventListener('mousedown', e => {
+        dragging = true; startY = e.clientY; startH = bottomPanel.offsetHeight;
+        document.body.style.cursor = 'row-resize';
+        document.body.style.userSelect = 'none';
+        e.preventDefault();
+    });
+    document.addEventListener('mousemove', e => {
+        if (!dragging) return;
+        const newH = Math.max(80, Math.min(window.innerHeight - 200, startH - (e.clientY - startY)));
+        bottomPanel.style.height = newH + 'px';
+    });
+    document.addEventListener('mouseup', () => {
+        if (dragging) { dragging = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; }
+    });
+})();
+</script>
+{% endblock %}

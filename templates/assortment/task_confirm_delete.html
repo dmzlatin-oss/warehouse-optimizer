@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Удаление задачи #{{ task.id }}{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'assortment:task_list' %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад к списку
+    </a>
+</div>
+
+<div class="max-w-md">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h1 class="text-xl font-bold mb-4 text-red-600">Удаление задачи</h1>
+        <p class="mb-4">Вы уверены, что хотите удалить задачу оптимизации?</p>
+        <dl class="mb-6 space-y-2 bg-gray-50 p-4 rounded">
+            <dt class="text-gray-500 text-sm">ID</dt>
+            <dd class="font-medium">{{ task.id }}</dd>
+            <dt class="text-gray-500 text-sm">Подразделение</dt>
+            <dd class="font-medium">{{ task.division }}</dd>
+            <dt class="text-gray-500 text-sm">Статус</dt>
+            <dd class="font-medium">{{ task.get_status_display }}</dd>
+            <dt class="text-gray-500 text-sm">Покрытие</dt>
+            <dd class="font-medium">{{ task.target_coverage }}%</dd>
+            <dt class="text-gray-500 text-sm">Дата создания</dt>
+            <dd class="font-medium">{{ task.created_at|date:"d.m.Y H:i" }}</dd>
+        </dl>
+        <form method="post">
+            {% csrf_token %}
+            <div class="flex justify-end space-x-3">
+                <a href="{% url 'assortment:task_list' %}" class="px-4 py-2 border rounded-lg hover:bg-gray-50">Отмена</a>
+                <button type="submit" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700">
+                    <i class="fas fa-trash mr-1"></i> Удалить
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

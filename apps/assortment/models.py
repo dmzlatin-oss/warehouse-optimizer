@@ -1,0 +1,141 @@
+from django.db import models
+from apps.core.models import TimestampedModel
+
+
+class AssortmentTask(TimestampedModel):
+    STATUS_CHOICES = [
+        ('pending', 'Ожидает'),
+        ('running', 'Выполняется'),
+        ('completed', 'Завершен'),
+        ('failed', 'Ошибка'),
+    ]
+
+    CRITERION_CHOICES = [
+        ('orders', 'Количество заказов'),
+        ('quantity', 'Объем продаж'),
+        ('revenue', 'Выручка'),
+        ('profit', 'Валовая прибыль'),
+    ]
+
+    warehouse = models.ForeignKey(
+        'warehouses.Warehouse',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        verbose_name='Склад'
+    )
+    division = models.CharField(max_length=100, blank=True, verbose_name='Подразделение')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='Статус')
+    target_coverage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=95.00,
+        verbose_name='Целевой уровень покрытия (%)'
+    )
+    optimization_criterion = models.CharField(
+        max_length=20, choices=CRITERION_CHOICES, default='orders',
+        verbose_name='Критерий оптимизации'
+    )
+    params = models.JSONField(default=dict, verbose_name='Параметры')
+    result = models.JSONField(null=True, blank=True, verbose_name='Результат')
+    model_comparison = models.JSONField(
+        null=True, blank=True, verbose_name='Сравнение моделей прогноза'
+    )
+    calculation_run = models.ForeignKey(
+        'core.CalculationRun',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        verbose_name='Журнал расчета'
+    )
+    started_at = models.DateTimeField(null=True, blank=True, verbose_name='Начало')
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name='Завершение')
+
+    class Meta:
+        verbose_name = 'Задача оптимизации ассортимента'
+        verbose_name_plural = 'Задачи оптимизации ассортимента'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Оптимизация {self.warehouse} - {self.get_status_display()}"
+
+
+class AssortmentResultItem(TimestampedModel):
+    task = models.ForeignKey(
+        AssortmentTask,
+        on_delete=models.CASCADE,
+        related_name='items',
+        verbose_name='Задача'
+    )
+    sku = models.ForeignKey(
+        'nomenclature.SKU',
+        on_delete=models.CASCADE,
+        verbose_name='SKU'
+    )
+    selected = models.BooleanField(default=False, verbose_name='Включен в матрицу')
+    auto_selected = models.BooleanField(default=False, verbose_name='Автоматический выбор')
+    demand_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Значение спроса')
+    demand_share = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='Доля спроса (%)')
+    comment = models.CharField(max_length=500, blank=True, default='', verbose_name='Комментарий')
+
+    class Meta:
+        verbose_name = 'Результат оптимизации'
+        verbose_name_plural = 'Результаты оптимизации'
+        indexes = [
+            models.Index(fields=['task', 'selected']),
+        ]
+
+    def __str__(self):
+        sel = self.result_item.selected if self.result_item else False
+        return f"{self.sku} - {'Включен' if sel else 'Исключен'}"
+
+
+class AssortmentUserSettings(TimestampedModel):
+    """Per-user UI/layout settings for the assortment task table (column order, visibility, widths, filters)."""
+    user = models.ForeignKey(
+        'core.User', on_delete=models.CASCADE, related_name='assortment_settings',
+        verbose_name='Пользователь'
+    )
+    # Null task => global (applies to all tasks as fallback)
+    task = models.ForeignKey(
+        AssortmentTask, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='user_settings', verbose_name='Задача оптимизации'
+    )
+    column_order = models.JSONField(default=list, blank=True, verbose_name='Порядок колонок')
+    visible_columns = models.JSONField(default=list, blank=True, verbose_name='Видимые колонки')
+    column_widths = models.JSONField(default=dict, blank=True, verbose_name='Ширина колонок')
+    active_filters = models.JSONField(default=list, blank=True, verbose_name='Активные фильтры')
+    filter_values = models.JSONField(default=dict, blank=True, verbose_name='Значения фильтров')
+
+    class Meta:
+        verbose_name = 'Настройки таблицы ассортимента (пользователь)'
+        verbose_name_plural = 'Настройки таблицы ассортимента (пользователи)'
+        unique_together = ['user', 'task']
+
+    def __str__(self):
+        scope = self.task_id or 'global'
+        return f"Assort settings user={self.user_id} task={scope}"
+
+
+class AssortmentCompareUserSettings(TimestampedModel):
+    """Per-user UI/layout settings for the version-comparison page (nomenclature columns, indicators, filters)."""
+    user = models.ForeignKey(
+        'core.User', on_delete=models.CASCADE, related_name='compare_settings',
+        verbose_name='Пользователь'
+    )
+    # Null task => global (applies to all tasks as fallback)
+    task = models.ForeignKey(
+        AssortmentTask, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='compare_user_settings', verbose_name='Задача оптимизации'
+    )
+    column_order = models.JSONField(default=list, blank=True, verbose_name='Порядок колонок номенклатуры')
+    visible_columns = models.JSONField(default=list, blank=True, verbose_name='Видимые колонки номенклатуры')
+    indicators = models.JSONField(default=list, blank=True, verbose_name='Выбранные показатели сравнения')
+    filter_values = models.JSONField(default=dict, blank=True, verbose_name='Значения фильтров')
+
+    class Meta:
+        verbose_name = 'Настройки сравнения версий (пользователь)'
+        verbose_name_plural = 'Настройки сравнения версий (пользователи)'
+        unique_together = ['user', 'task']
+
+    def __str__(self):
+        scope = self.task_id or 'global'
+        return f"Compare settings user={self.user_id} task={scope}"

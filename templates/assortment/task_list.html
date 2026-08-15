@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Задачи оптимизации{% endblock %}
+
+{% block content %}
+<div class="flex justify-between items-center mb-6">
+    <h1 class="text-2xl font-bold">Задачи оптимизации</h1>
+    <a href="{% url 'assortment:run_optimization' %}" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+        <i class="fas fa-plus mr-2"></i> Новая оптимизация
+    </a>
+</div>
+
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <table class="w-full">
+        <thead class="bg-gray-50">
+            <tr>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Подразделение</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Статус</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Покрытие</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Критерий</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Период</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Дата</th>
+                <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Действия</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+            {% for task in tasks %}
+            <tr class="hover:bg-gray-50">
+                <td class="px-6 py-4">{{ task.id }}</td>
+                <td class="px-6 py-4">{{ task.division }}</td>
+                <td class="px-6 py-4">
+                    {% if task.status == 'completed' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">Завершен</span>
+                    {% elif task.status == 'running' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-800">Выполняется</span>
+                    {% elif task.status == 'failed' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-red-100 text-red-800">Ошибка</span>
+                    {% else %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-800">Ожидает</span>
+                    {% endif %}
+                </td>
+                <td class="px-6 py-4">{{ task.target_coverage }}%</td>
+                <td class="px-6 py-4">{{ task.get_optimization_criterion_display }}</td>
+                <td class="px-6 py-4 text-xs">
+                    {% if task.params.date_from %}
+                    {{ task.params.date_from }} — {{ task.params.date_to }}
+                    {% else %}
+                    <span class="text-gray-400">Вся история</span>
+                    {% endif %}
+                </td>
+                <td class="px-6 py-4">{{ task.created_at|date:"d.m.Y H:i" }}</td>
+                <td class="px-6 py-4 text-center">
+                    <a href="{% url 'assortment:task_detail' task.pk %}" class="text-blue-600 hover:text-blue-800 mr-2" title="Просмотр">
+                        <i class="fas fa-eye"></i>
+                    </a>
+                    <a href="{% url 'assortment:task_export' task.pk %}" class="text-green-600 hover:text-green-800 mr-2" title="Экспорт в Excel">
+                        <i class="fas fa-file-export"></i>
+                    </a>
+                    {% if task.id in deletable_ids %}
+                    <a href="{% url 'assortment:task_delete' task.pk %}" class="text-red-500 hover:text-red-700" title="Удалить">
+                        <i class="fas fa-trash"></i>
+                    </a>
+                    {% endif %}
+                </td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="8" class="px-6 py-4 text-center text-gray-500">Нет задач</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

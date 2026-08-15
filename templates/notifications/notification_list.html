@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Уведомления{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">История уведомлений</h1>
+
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <table class="w-full">
+        <thead class="bg-gray-50">
+            <tr>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Получатель</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Шаблон</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Статус</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Дата</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+            {% for log in logs %}
+            <tr class="hover:bg-gray-50">
+                <td class="px-6 py-4">{{ log.recipient }}</td>
+                <td class="px-6 py-4">{{ log.template.name }}</td>
+                <td class="px-6 py-4">
+                    {% if log.status == 'sent' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">Отправлено</span>
+                    {% elif log.status == 'failed' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-red-100 text-red-800">Ошибка</span>
+                    {% else %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-800">Ожидает</span>
+                    {% endif %}
+                </td>
+                <td class="px-6 py-4">{{ log.created_at|date:"d.m.Y H:i" }}</td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="4" class="px-6 py-4 text-center text-gray-500">Нет уведомлений</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

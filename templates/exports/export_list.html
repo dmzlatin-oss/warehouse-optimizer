@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}Экспорт данных{% endblock %}
+
+{% block content %}
+<div class="flex justify-between items-center mb-6">
+    <h1 class="text-2xl font-bold">Экспорт данных</h1>
+    <a href="{% url 'exports:generate_export' %}" class="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700">
+        <i class="fas fa-plus mr-2"></i> Новый экспорт
+    </a>
+</div>
+
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <table class="w-full">
+        <thead class="bg-gray-50">
+            <tr>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Тип</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Формат</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Статус</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Дата</th>
+                <th class="px-6 py-3"></th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+            {% for export in exports %}
+            <tr class="hover:bg-gray-50">
+                <td class="px-6 py-4">{{ export.id }}</td>
+                <td class="px-6 py-4">{{ export.export_type }}</td>
+                <td class="px-6 py-4">{{ export.get_format_display }}</td>
+                <td class="px-6 py-4">
+                    {% if export.status == 'completed' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">Готов</span>
+                    {% elif export.status == 'running' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-800">Генерируется</span>
+                    {% elif export.status == 'failed' %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-red-100 text-red-800">Ошибка</span>
+                    {% else %}
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-800">Ожидает</span>
+                    {% endif %}
+                </td>
+                <td class="px-6 py-4">{{ export.created_at|date:"d.m.Y H:i" }}</td>
+                <td class="px-6 py-4">
+                    {% if export.status == 'completed' %}
+                    <a href="{% url 'exports:download_export' export.pk %}" class="text-green-600 hover:text-green-800">
+                        <i class="fas fa-download"></i>
+                    </a>
+                    {% endif %}
+                </td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="6" class="px-6 py-4 text-center text-gray-500">Нет экспорта</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

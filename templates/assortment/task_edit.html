@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Редактирование задачи #{{ task.id }}{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'assortment:task_detail' task.pk %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад
+    </a>
+</div>
+
+<div class="max-w-2xl">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h1 class="text-2xl font-bold mb-6">Редактирование параметров задачи #{{ task.id }}</h1>
+        
+        <form method="post">
+            {% csrf_token %}
+            
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Подразделение</label>
+                <select name="division" required class="w-full border rounded-lg px-3 py-2">
+                    {% for div in divisions %}
+                    <option value="{{ div }}" {% if div == task.division %}selected{% endif %}>{{ div }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="mb-4 grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Дата начала</label>
+                    <input type="date" name="date_from" value="{{ task.params.date_from }}" required class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Дата окончания</label>
+                    <input type="date" name="date_to" value="{{ task.params.date_to }}" required class="w-full border rounded-lg px-3 py-2">
+                </div>
+            </div>
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Целевое покрытие (%)</label>
+                <input type="number" name="target_coverage" value="{{ task.target_coverage }}" min="50" max="100" step="0.5"
+                    class="w-full border rounded-lg px-3 py-2">
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Критерий оптимизации</label>
+                <select name="optimization_criterion" class="w-full border rounded-lg px-3 py-2">
+                    <option value="orders" {% if task.optimization_criterion == 'orders' %}selected{% endif %}>Количество заказов</option>
+                    <option value="quantity" {% if task.optimization_criterion == 'quantity' %}selected{% endif %}>Объем продаж</option>
+                    <option value="revenue" {% if task.optimization_criterion == 'revenue' %}selected{% endif %}>Выручка</option>
+                    <option value="profit" {% if task.optimization_criterion == 'profit' %}selected{% endif %}>Валовая прибыль</option>
+                </select>
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Каналы сбыта</label>
+                <div class="flex flex-wrap gap-3 p-3 border rounded-lg bg-gray-50">
+                    {% for ch in all_channels %}
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" name="channels" value="{{ ch }}"
+                               {% if ch in selected_channels %}checked{% endif %}
+                               class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                        <span class="text-sm">{{ ch }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+                <p class="text-xs text-gray-500 mt-1">Учитываются только продажи выбранных каналов</p>
+            </div>
+
+            <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-6">
+                <p class="text-sm text-yellow-800">
+                    <i class="fas fa-exclamation-triangle mr-1"></i>
+                    <strong>Внимание:</strong> При сохранении параметров оптимизация будет пересчитана заново, 
+                    а рассчитанные нормативы будут обнулены.
+                </p>
+            </div>
+
+            <div class="flex justify-end space-x-3">
+                <a href="{% url 'assortment:task_detail' task.pk %}" class="px-4 py-2 border rounded-lg hover:bg-gray-50">
+                    Отмена
+                </a>
+                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                    <i class="fas fa-save mr-2"></i> Сохранить и пересчитать
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

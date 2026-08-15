@@ -1,0 +1,957 @@
+{% extends "base.html" %}
+
+{% block title %}Задача оптимизации #{{ task.id }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.sku-toggle { width: 16px; height: 16px; cursor: pointer; }
+.sku-toggle.changed { accent-color: #dc2626; outline: 2px solid #dc2626; outline-offset: 1px; }
+.sku-row-selected { background-color: #dbeafe !important; outline: 2px solid #3b82f6; }
+.th-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; user-select: none; }
+.th-resize:hover { background: rgba(59,130,246,0.4); }
+th.col-draggable { cursor: grab; }
+th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
+th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% csrf_token %}
+<div class="flex flex-col" style="height: calc(100vh - 100px);">
+<div class="flex justify-between items-center mb-2 shrink-0 flex-wrap gap-1">
+    <div class="flex items-center gap-2">
+        <a href="{% url 'assortment:task_list' %}" class="text-blue-600 hover:text-blue-800"><i class="fas fa-arrow-left"></i></a>
+        <h1 class="text-base font-bold whitespace-nowrap">Оптимизация #{{ task.id }} &mdash; {{ task.division }}</h1>
+    </div>
+    <div class="flex items-center gap-2 text-xs text-gray-500 flex-wrap">
+        <span class="whitespace-nowrap">Покрытие: <b class="text-gray-800">{{ task.target_coverage }}%</b></span>
+        <span class="text-gray-300">|</span>
+        <span class="whitespace-nowrap">Критерий: <b class="text-gray-800">{{ task.get_optimization_criterion_display }}</b></span>
+        {% if task.params.channels %}
+        <span class="text-gray-300">|</span>
+        <span class="whitespace-nowrap">Каналы: <b class="text-gray-800">{{ task.params.channels|join:", " }}</b></span>
+        {% endif %}
+        {% if task.result.date_from %}
+        <span class="text-gray-300">|</span>
+        <span class="whitespace-nowrap">Период: <b class="text-gray-800">{{ task.result.date_from }} — {{ task.result.date_to }}</b></span>
+        {% endif %}
+        {% if task.result %}
+        <span class="text-gray-300">|</span>
+        <span class="whitespace-nowrap">Факт: <b class="text-green-700">{{ task.result.coverage|floatformat:1 }}%</b></span>
+        {% endif %}
+        {% if can_delete %}
+        <span class="text-gray-300">|</span>
+        <a href="{% url 'assortment:task_delete' task.pk %}" class="text-red-500 hover:text-red-700"><i class="fas fa-trash"></i></a>
+        {% endif %}
+        {% if task.status == 'completed' %}
+        <a href="{% url 'assortment:task_edit' task.pk %}" class="bg-gray-500 text-white px-2 py-0.5 rounded text-xs hover:bg-gray-600" title="Изменить параметры">
+            <i class="fas fa-edit mr-1"></i> Параметры
+        </a>
+        <button id="save-corrections" disabled title="Сохранить изменения матрицы и комментарии"
+                class="bg-blue-600 text-white px-2 py-1 rounded text-xs hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed ml-1">
+            <i class="fas fa-save mr-1"></i> Сохранить
+        </button>
+        <a href="{% url 'assortment:task_recalculate' task.pk %}" class="bg-orange-500 text-white px-3 py-1 rounded text-sm hover:bg-orange-600 ml-2" title="Пересчитать оптимизацию">
+            <i class="fas fa-sync mr-1"></i> Пересчитать
+        </a>
+        <a href="{% url 'storage_standards:standards_from_assortment' task.pk %}" class="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700 ml-2">
+            <i class="fas fa-calculator mr-1"></i> Нормативы
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+{% if task.status == 'completed' %}
+<!-- Controls -->
+<!-- Filter / search bar (search always first, then user-configured filters) -->
+<div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 flex flex-wrap gap-1.5 items-center text-xs shrink-0">
+    <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48" data-filter>
+    <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center"></div>
+    <span id="row-count" class="text-gray-400 ml-auto"></span>
+    <div class="flex items-center gap-1">
+        <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
+        <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
+        <button onclick="resetFilters()" class="text-gray-500 hover:text-gray--800 px-1" title="Сбросить"><i class="fas fa-times text-xs"></i></button>
+    </div>
+</div>
+
+<!-- Filter picker -->
+<div id="filter-picker" class="hidden bg-white border border-t-0 rounded-b shadow-lg p-3 mb-1">
+    <div class="flex flex-wrap gap-2" id="filter-checkboxes"></div>
+</div>
+
+<!-- Column picker -->
+<div id="col-picker" class="hidden bg-white border border-t-0 rounded-b shadow-lg p-3 mb-1">
+    <div class="flex flex-wrap gap-2" id="col-checkboxes"></div>
+</div>
+
+<!-- Table -->
+<div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
+<div class="bg-white rounded-b shadow h-full">
+    <div id="table-container" class="h-full overflow-y-auto">
+        <table class="w-full text-xs">
+            <thead class="bg-gray-100 sticky top-0 z-10">
+                <tr id="header-row"></tr>
+            </thead>
+            <tbody id="sku-rows" class="divide-y divide-gray-50"></tbody>
+        </table>
+        <div id="loading" class="py-3 text-center text-gray-400 text-sm">Загрузка...</div>
+    </div>
+</div>
+</div>
+
+<!-- Resize handle -->
+<div id="resize-handle" class="h-2 bg-gray-200 hover:bg-gray-300 cursor-row-resize flex items-center justify-center select-none shrink-0">
+    <div class="w-12 h-1 bg-gray-400 rounded"></div>
+</div>
+
+<!-- Bottom panels -->
+<div id="bottom-panel" class="flex-1 min-h-0 overflow-hidden">
+    <!-- Sales Pivot -->
+    <div id="sales-section" style="height: 50%; overflow: hidden;">
+        <div class="bg-white border-t shadow-inner h-full flex flex-col">
+            <div class="px-3 py-1.5 bg-gray-50 border-b flex items-center justify-between text-xs shrink-0">
+                <span class="font-semibold">Продажи по месяцам <span id="selected-sku-label" class="text-blue-600"></span></span>
+                <span id="sales-status" class="text-gray-400"></span>
+            </div>
+            <div class="flex-1 overflow-auto">
+                <div id="sales-pivot" class="text-xs"></div>
+            </div>
+        </div>
+    </div>
+    <!-- Resize handle between sales and stock -->
+    <div id="resize-handle-2" class="h-1.5 bg-gray-200 hover:bg-gray-300 cursor-row-resize flex items-center justify-center select-none shrink-0">
+        <div class="w-8 h-0.5 bg-gray-400 rounded"></div>
+    </div>
+    <!-- Stock Chart -->
+    <div id="stock-section" style="height: 50%; overflow: hidden;">
+        <div class="bg-white border-t shadow-inner h-full flex flex-col">
+            <div class="px-3 py-1.5 bg-gray-50 border-b flex items-center justify-between text-xs shrink-0">
+                <span class="font-semibold">Остатки на складе (по дням)</span>
+                <span id="stock-status" class="text-gray-400"></span>
+            </div>
+            <div class="flex-1 overflow-auto p-2">
+                <canvas id="stock-chart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+</div>
+</div>
+{% else %}
+<div class="bg-white rounded-lg shadow p-8 text-center text-gray-500">
+    <p>Задача {{ task.get_status_display|lower }}. Результаты появятся после завершения.</p>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if task.status == 'completed' %}
+<script>
+const TASK_ID = {{ task.id }};
+const PAGE_SIZE = 100;
+
+// --- Matrix corrections: local-only until user clicks "Сохранить" ---
+let pendingToggle = new Map();   // item_id (str) -> '1' | '0'
+let pendingComment = new Map();  // item_id (str) -> comment text
+let dirty = false;
+
+function setDirty(v) {
+    dirty = v;
+    const btn = document.getElementById('save-corrections');
+    if (btn) {
+        btn.disabled = !v;
+        btn.innerHTML = v ? '<i class="fas fa-save mr-1"></i> Сохранить' : '<i class="fas fa-save mr-1"></i> Сохранено';
+    }
+}
+
+function markDirty() { setDirty(true); }
+
+// Re-apply not-yet-saved corrections (matrix toggles + comments) onto the rows
+// that were just (re)rendered. Corrections live only in pendingToggle/pendingComment
+// (browser memory) until "Сохранить" is clicked; a filter/search triggers
+// resetAndLoad() which wipes the table DOM, so without this projection the
+// corrections would appear to be lost. This keeps them visible across filtering
+// within the open tab (no server save needed).
+function applyPending() {
+    document.querySelectorAll('.sku-toggle').forEach(cb => {
+        const id = cb.dataset.id;
+        if (pendingToggle.has(id)) {
+            const want = pendingToggle.get(id) === '1';
+            cb.checked = want;
+            const autoVal = cb.dataset.auto === '1';
+            cb.classList.toggle('changed', want !== autoVal);
+        }
+    });
+    document.querySelectorAll('.comment-input').forEach(inp => {
+        const id = inp.dataset.id;
+        if (pendingComment.has(id)) inp.value = pendingComment.get(id);
+    });
+}
+
+function saveCorrections() {
+    const items = [];
+    pendingToggle.forEach((sel, id) => items.push({id: id, selected: sel === '1'}));
+    // Snapshot current comment fields directly from the DOM so we never lose
+    // an edit just because the input's 'blur' event did not fire before the
+    // click on "Сохранить" (focus race). This is the authoritative source
+    // at save time; pendingComment is merged on top for any blur-captured edits.
+    document.querySelectorAll('.comment-input').forEach(inp => {
+        const id = inp.dataset.id;
+        if (!id) return;
+        pendingComment.set(id, inp.value || '');
+    });
+    pendingComment.forEach((txt, id) => {
+        const ex = items.find(it => String(it.id) === String(id));
+        if (ex) ex.comment = txt;
+        else items.push({id: id, comment: txt});
+    });
+    const btn = document.getElementById('save-corrections');
+    if (!items.length) { setDirty(false); return Promise.resolve(); }
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Сохранение…'; }
+    return fetch(`/assortment/${TASK_ID}/save_corrections/`, {
+        method: 'POST',
+        headers: {'X-CSRFToken': csrfTokenAssort(), 'Content-Type': 'application/json'},
+        body: JSON.stringify({items})
+    }).then(r => r.json()).then(d => {
+        pendingToggle.clear();
+        pendingComment.clear();
+        setDirty(false);
+        if (btn) setTimeout(() => { if (!dirty) btn.innerHTML = '<i class="fas fa-save mr-1"></i> Сохранить'; }, 1500);
+        resetAndLoad();  // refresh table + matrix counters (Y = after corrections)
+        return d;
+    }).catch(() => {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-1"></i> Сохранить'; }
+        alert('Ошибка сохранения изменений матрицы');
+        throw new Error('save failed');
+    });
+}
+
+// Warn on unload if there are unsaved corrections
+window.addEventListener('beforeunload', function(e) {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+// Intercept in-page navigation away from the document (back arrow, task list, norms)
+document.addEventListener('click', function(e) {
+    if (!dirty) return;
+    const a = e.target.closest('a[href]');
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (!href || href.startsWith('#') || a.target === '_blank') return;
+    if (!href.includes('/assortment/')) return;
+    e.preventDefault();
+    const go = confirm('Есть несохранённые изменения матрицы. Сохранить перед переходом?');
+    if (go) {
+        saveCorrections().then(() => { window.location.href = href; }).catch(() => {});
+    } else {
+        dirty = false;
+        window.location.href = href;
+    }
+});
+
+let currentPage = 1, totalPages = 1, loading = false;
+let currentSort = 'abc_div', currentOrder = 'asc';
+// Horizontal scroll position to restore after a table re-render (sort/filter
+// wipes the tbody, which collapses the wide table and resets scrollLeft to 0).
+let restoreScrollLeft = null;
+
+const ALL_COLUMNS = [
+    { key: 'abc_div', label: 'ABC', sort: 'abc_div', default: true },
+    { key: 'code', label: 'Код', sort: 'exchange_code', default: true },
+    { key: 'article', label: 'Артикул', sort: 'article', default: true },
+    { key: 'name', label: 'Наименование', sort: 'name', default: true },
+    { key: 'active_article', label: 'Акт. ассортимент', sort: 'active_article', default: true },
+    { key: 'division', label: 'Подразделение', sort: 'division', default: true },
+    { key: 'uom', label: 'Ед.изм', sort: 'uom', default: true },
+    { key: 'bl', label: 'Направление', sort: 'bl', default: true },
+    { key: 'pg', label: 'Группа', sort: 'pg', default: true },
+    { key: 'series', label: 'Серия', sort: 'series', default: true },
+    { key: 'collection', label: 'Коллекция', sort: 'collection', default: true },
+    { key: 'size', label: 'Формат', sort: 'size', default: true },
+    { key: 'colour', label: 'Цвет', sort: 'colour', default: true },
+    { key: 'surface', label: 'Фактура', sort: 'surface', default: true },
+    { key: 'segment', label: 'Сегмент', sort: 'segment', default: true },
+    { key: 'is_new', label: 'Новинка', sort: 'is_new', default: true },
+    { key: 'flagship', label: 'Флагман', sort: 'flagship', default: true },
+    { key: 'abc_comp', label: 'ABC комп', sort: 'abc_comp', default: true },
+    { key: 'orders', label: 'Заказы', sort: 'orders', default: true },
+    { key: 'clients', label: 'Клиенты', sort: 'clients', default: true },
+    { key: 'comment', label: 'Комментарий', sort: null, default: true },
+    { key: 'selected', label: 'Матрица', sort: 'selected', default: true },
+    { key: 'auto_selected', label: 'Авто-матрица', sort: 'auto_selected', default: true },
+    { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
+    { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
+    { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
+];
+
+const ALL_FILTERS = [
+    { key: 'f_bl', label: 'Направление', type: 'select', options: [] },
+    { key: 'f_pg', label: 'Группа', type: 'select', options: [] },
+    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C'] },
+    { key: 'f_new', label: 'Новинка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_active', label: 'Акт. ассортимент', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_segment', label: 'Сегмент', type: 'select', options: [] },
+    { key: 'f_surface', label: 'Фактура', type: 'select', options: [] },
+    { key: 'f_colour', label: 'Цвет', type: 'select', options: [] },
+    { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_selected', label: 'Матрица', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_series', label: 'Серия', type: 'text' },
+    { key: 'f_collection', label: 'Коллекция', type: 'select', options: [] },
+    { key: 'f_size', label: 'Формат', type: 'text' },
+    { key: 'f_article', label: 'Артикул', type: 'text' },
+];
+
+let columnOrder = [];
+let visibleCols = [];
+let columnWidths = {};
+let activeFilters = [];
+let filterValues = {};
+
+function defaultState() {
+    columnOrder = ALL_COLUMNS.map(c => c.key);
+    visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
+    columnWidths = {};
+    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active'];
+    filterValues = {};
+}
+defaultState();
+
+function widthStyle(key) {
+    const w = columnWidths[key];
+    return w ? `width:${w}px;min-width:${w}px;max-width:${w}px;` : '';
+}
+
+function getVisibleColumns() {
+    ALL_COLUMNS.forEach(c => { if (!columnOrder.includes(c.key)) columnOrder.push(c.key); });
+    return columnOrder.filter(k => visibleCols.includes(k)).map(k => ALL_COLUMNS.find(c => c.key === k)).filter(Boolean);
+}
+
+let dragSrcKey = null;
+
+function buildHeader() {
+    const cols = getVisibleColumns();
+    let html = '';
+    cols.forEach(c => {
+        if (!c.sort) {
+            html += `<th class="px-2 py-1 text-left border-b whitespace-nowrap relative col-draggable" draggable="true" data-key="${c.key}" style="${widthStyle(c.key)}">${c.label}<div class="th-resize" data-key="${c.key}"></div></th>`;
+            return;
+        }
+        const arrow = c.sort === currentSort ? (currentOrder === 'asc' ? ' \u25b2' : ' \u25bc') : '';
+        html += `<th class="px-2 py-1 text-left border-b whitespace-nowrap relative col-draggable cursor-pointer hover:bg-gray-200 select-none" draggable="true" data-key="${c.key}" style="${widthStyle(c.key)}" onclick="sortBy('${c.sort}')">${c.label}${arrow}<div class="th-resize" data-key="${c.key}"></div></th>`;
+    });
+    html += `<th class="px-2 py-1 text-center border-b whitespace-nowrap" title="\u0420\u0443\u0447\u043d\u0430\u044f \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u0438\u0440\u043e\u0432\u043a\u0430">\u041a\u043e\u0440\u0440.</th>`;
+    document.getElementById('header-row').innerHTML = html;
+    attachHeaderDnD();
+    attachResize();
+}
+
+function attachHeaderDnD() {
+    document.querySelectorAll('#header-row th[data-key]').forEach(th => {
+        th.addEventListener('dragstart', e => {
+            dragSrcKey = th.dataset.key;
+            th.classList.add('col-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', dragSrcKey); } catch (_) {}
+        });
+        th.addEventListener('dragend', () => {
+            th.classList.remove('col-dragging');
+            document.querySelectorAll('#header-row th').forEach(x => x.classList.remove('col-drag-over'));
+        });
+        th.addEventListener('dragover', e => { e.preventDefault(); th.classList.add('col-drag-over'); });
+        th.addEventListener('dragleave', () => th.classList.remove('col-drag-over'));
+        th.addEventListener('drop', e => {
+            e.preventDefault();
+            th.classList.remove('col-drag-over');
+            const targetKey = th.dataset.key;
+            if (!dragSrcKey || dragSrcKey === targetKey) return;
+            const from = columnOrder.indexOf(dragSrcKey);
+            const to = columnOrder.indexOf(targetKey);
+            columnOrder.splice(from, 1);
+            columnOrder.splice(to, 0, dragSrcKey);
+            buildHeader(); resetAndLoad(); saveSettings();
+        });
+    });
+}
+
+function attachResize() {
+    document.querySelectorAll('#header-row .th-resize').forEach(rz => {
+        rz.addEventListener('mousedown', e => {
+            e.preventDefault(); e.stopPropagation();
+            const th = rz.closest('th');
+            const startX = e.clientX;
+            const startW = th.offsetWidth;
+            th.draggable = false;
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+            function mm(ev) {
+                const nw = Math.max(40, startW + (ev.clientX - startX));
+                columnWidths[th.dataset.key] = nw;
+                th.style.width = nw + 'px'; th.style.minWidth = nw + 'px'; th.style.maxWidth = nw + 'px';
+                document.querySelectorAll(`td[data-col="${th.dataset.key}"]`).forEach(td => {
+                    td.style.width = nw + 'px'; td.style.minWidth = nw + 'px'; td.style.maxWidth = nw + 'px';
+                });
+            }
+            function mu() {
+                document.removeEventListener('mousemove', mm);
+                document.removeEventListener('mouseup', mu);
+                th.draggable = true;
+                document.body.style.cursor = ''; document.body.style.userSelect = '';
+                saveSettings();
+            }
+            document.addEventListener('mousemove', mm);
+            document.addEventListener('mouseup', mu);
+        });
+    });
+}
+
+function buildColumnPicker() {
+    document.getElementById('col-checkboxes').innerHTML = ALL_COLUMNS.map(c =>
+        `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="col-toggle" data-key="${c.key}" ${visibleCols.includes(c.key) ? 'checked' : ''}><span class="text-xs">${c.label}</span></label>`
+    ).join('');
+    document.querySelectorAll('.col-toggle').forEach(cb => {
+        cb.addEventListener('change', () => {
+            visibleCols = [...document.querySelectorAll('.col-toggle:checked')].map(el => el.dataset.key);
+            buildHeader(); resetAndLoad(); saveSettings();
+        });
+    });
+}
+
+function buildFilterPicker() {
+    document.getElementById('filter-checkboxes').innerHTML = ALL_FILTERS.map(f =>
+        `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" class="filt-toggle" data-key="${f.key}" ${activeFilters.includes(f.key) ? 'checked' : ''}><span class="text-xs">${f.label}</span></label>`
+    ).join('');
+    document.querySelectorAll('.filt-toggle').forEach(cb => {
+        cb.addEventListener('change', () => {
+            activeFilters = [...document.querySelectorAll('.filt-toggle:checked')].map(el => el.dataset.key);
+            buildDynamicFilters(); saveSettings();
+        });
+    });
+}
+
+function buildDynamicFilters() {
+    const container = document.getElementById('dynamic-filters');
+    if (activeFilters.length === 0) { container.innerHTML = ''; return; }
+    container.innerHTML = ALL_FILTERS.filter(f => activeFilters.includes(f.key)).map(f => {
+        if (f.type === 'text') {
+            return `<input type="text" id="${f.key}" placeholder="${f.label}..." value="${filterValues[f.key] || ''}" class="border rounded px-2 py-1 w-32" data-filter>`;
+        }
+        const opts = f.options.map(o => `<option value="${o}" ${filterValues[f.key] === o ? 'selected' : ''}>${o}</option>`).join('');
+        return `<select id="${f.key}" class="border rounded px-1 py-1" data-filter><option value="">${f.label}</option>${opts}</select>`;
+    }).join('') + `<button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-1"><i class="fas fa-times text-xs"></i></button>`;
+    // Re-bind filter events
+    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+        if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') { resetAndLoad(); saveSettings(); } });
+        else el.addEventListener('change', () => { resetAndLoad(); saveSettings(); });
+    });
+}
+
+function togglePicker(id) {
+    ['filter-picker', 'col-picker'].forEach(p => {
+        if (p !== id) document.getElementById(p).classList.add('hidden');
+    });
+    document.getElementById(id).classList.toggle('hidden');
+}
+
+function sortBy(field) {
+    if (currentSort === field) currentOrder = currentOrder === 'asc' ? 'desc' : 'asc';
+    else { currentSort = field; currentOrder = 'asc'; }
+    buildHeader(); resetAndLoad();
+}
+
+function buildParams() {
+    const p = new URLSearchParams();
+    p.set('page', currentPage); p.set('page_size', PAGE_SIZE);
+    p.set('sort', currentSort); p.set('order', currentOrder);
+    const v = document.getElementById('f-search')?.value?.trim();
+    if (v) p.set('search', v);
+    // Matrix / correction filters are now user-configured via ALL_FILTERS (f_selected / f_correction).
+    // Dynamic filters
+    activeFilters.forEach(key => {
+        const el = document.getElementById(key);
+        if (el) {
+            let val = el.value?.trim();
+            if (val === 'Да') val = 'yes';
+            else if (val === 'Нет') val = 'no';
+            if (val) p.set(key, val);
+        }
+    });
+    return p;
+}
+
+function abcColor(abc) {
+    if (abc === 'A') return 'text-green-700 bg-green-50 font-bold';
+    if (abc === 'B') return 'text-yellow-600 bg-yellow-50 font-bold';
+    return 'text-red-600 bg-red-50 font-bold';
+}
+
+function renderRow(r) {
+    const chk = v => v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>';
+    const cols = getVisibleColumns();
+    const isSelected = r.id === selectedSkuId;
+    let html = `<tr class="hover:bg-blue-50 cursor-pointer ${isSelected ? 'sku-row-selected' : ''} ${r.selected ? '' : 'opacity-60'}" onclick="selectSku(${r.id}, '${(r.name||'').replace(/'/g, "\\'").replace(/\\/g, "\\\\")}', this)">`;
+    cols.forEach(c => {
+        const v = r[c.key];
+        if (c.key === 'abc_div' || c.key === 'abc_comp') {
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center"><span class="px-1 rounded ${abcColor(v)}">${v}</span></td>`;
+        } else if (c.key === 'is_new' || c.key === 'flagship' || c.key === 'active_article') {
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center">${chk(v)}</td>`;
+        } else if (c.key === 'selected') {
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center">${v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-red-400">&#10007;</span>'}</td>`;
+        } else if (c.key === 'auto_selected') {
+            // Frozen automatic calculation result — never changed by corrections.
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center ${v ? 'text-green-700 font-bold' : 'text-red-400'}">${v ? '&#10003;' : '&#10007;'}</td>`;
+        } else if (c.key === 'name') {
+            const txt = (v || '-');
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 max-w-[150px] truncate" title="${txt}">${txt.length > 30 ? txt.substring(0,30)+'...' : txt}</td>`;
+        } else if (c.key === 'orders' || c.key === 'clients') {
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-right whitespace-nowrap">${(v||0).toLocaleString()}</td>`;
+        } else if (c.key === 'comment') {
+            const safeVal = (v || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-1 py-0.5"><input type="text" class="comment-input w-full border rounded px-1 py-0.5 text-xs text-gray-600" data-id="${r.id}" value="${safeVal}" placeholder="-"></td>`;
+        } else {
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 whitespace-nowrap">${v || '-'}</td>`;
+        }
+    });
+    // Correction checkbox - always last, stores auto_selected for comparison
+    const isChanged = r.selected !== r.auto_selected;
+    const changedClass = isChanged ? 'changed' : '';
+    html += `<td class="px-2 py-1 text-center"><input type="checkbox" class="sku-toggle ${changedClass}" data-id="${r.id}" data-auto="${r.auto_selected ? '1' : '0'}" ${r.selected ? 'checked' : ''}></td>`;
+    html += '</tr>';
+    return html;
+}
+
+function loadPage() {
+    if (loading || currentPage > totalPages) return;
+    loading = true;
+    document.getElementById('loading').style.display = '';
+
+    fetch(`/assortment/${TASK_ID}/api/?` + buildParams())
+        .then(r => r.json())
+        .then(data => {
+            try {
+                totalPages = data.pages;
+                const tbody = document.getElementById('sku-rows');
+                data.rows.forEach(r => {
+                    try { tbody.insertAdjacentHTML('beforeend', renderRow(r)); }
+                    catch (e) { console.error('renderRow failed for row', r, e); }
+                });
+                document.getElementById('loading').style.display = currentPage >= totalPages ? 'none' : '';
+                const c = data.counts || {auto_selected: 0, selected: 0, grand: data.total};
+                document.getElementById('row-count').textContent = `${c.auto_selected} / ${c.selected} / ${c.grand}`;
+                currentPage++;
+                // Restore horizontal scroll position after a re-render (sort/filter
+                // collapsed the wide table and reset scrollLeft to 0).
+                const tc = document.getElementById('table-container');
+                if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }
+                // Toggle handlers — only mark local change (saved via "Сохранить" button)
+                document.querySelectorAll('.sku-toggle').forEach(cb => {
+                    cb.onchange = function() {
+                        const autoVal = this.dataset.auto === '1';
+                        const nowChecked = this.checked;
+                        const isChanged = nowChecked !== autoVal;
+                        this.classList.toggle('changed', isChanged);
+                        pendingToggle.set(this.dataset.id, nowChecked ? '1' : '0');
+                        markDirty();
+                    };
+                });
+                document.querySelectorAll('.comment-input').forEach(inp => {
+                    inp.addEventListener('input', function() {
+                        pendingComment.set(this.dataset.id, this.value);
+                        markDirty();
+                    });
+                    // keep blur as a fallback (e.g. paste without input event)
+                    inp.addEventListener('blur', function() {
+                        pendingComment.set(this.dataset.id, this.value);
+                        markDirty();
+                    });
+                });
+                // Re-apply unsaved corrections onto freshly rendered rows so they
+                // survive a filter/search (which wipes the table DOM via resetAndLoad).
+                applyPending();
+            } finally {
+                loading = false;
+            }
+        })
+        .catch(err => { loading = false; console.error('loadPage fetch failed', err); document.getElementById('loading').textContent = 'Ошибка'; });
+}
+
+function resetAndLoad() {
+    const tc = document.getElementById('table-container');
+    restoreScrollLeft = tc ? tc.scrollLeft : null;
+    currentPage = 1; totalPages = 1;
+    document.getElementById('sku-rows').innerHTML = '';
+    loadPage();
+}
+
+function resetFilters() {
+    document.getElementById('f-search').value = '';
+    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => el.value = '');
+    resetAndLoad();
+}
+
+// ---- Infinite scroll: robust approach via IntersectionObserver on #loading ----
+// (replaces the scroll-handler, which could stall when content didn't fill the
+//  viewport or no scroll event fired after programmatic row insertion)
+(function setupInfiniteScroll() {
+    const tc = document.getElementById('table-container');
+    const loadingEl = document.getElementById('loading');
+    if (!tc || !loadingEl) return;
+
+    function maybeLoadMore() {
+        // If the content still fits inside the viewport (no overflow yet), keep
+        // loading pages until it overflows or we run out of pages. This fixes
+        // the case where a filter returns few rows and no scroll event ever
+        // fires, which previously left the table truncated at page 1.
+        if (loading || currentPage > totalPages) return;
+        const sh = tc.scrollHeight;
+        const ch = tc.clientHeight;
+        if (sh <= ch + 200) {
+            loadPage();
+            return;
+        }
+        // Overflowing: only load when the sentinel is near the visible area
+        // (the IntersectionObserver handles the scroll-driven case above).
+        const rect = loadingEl.getBoundingClientRect();
+        const tcRect = tc.getBoundingClientRect();
+        if (rect.top <= tcRect.bottom + 200) {
+            loadPage();
+        }
+    }
+
+    if ('IntersectionObserver' in window) {
+        const obs = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+                if (entry.isIntersecting) maybeLoadMore();
+            });
+        }, { root: tc, rootMargin: '200px' });
+        obs.observe(loadingEl);
+    } else {
+        // Fallback for old browsers
+        tc.addEventListener('scroll', function () {
+            maybeLoadMore();
+        });
+    }
+
+    // Re-check after every page load (covers cases where no scroll event fires)
+    const _origLoadPage = loadPage;
+    loadPage = function () {
+        _origLoadPage();
+        // schedule a re-check after the DOM/network settles
+        setTimeout(maybeLoadMore, 50);
+    };
+})();
+
+
+// ---- Per-user settings: server-side persistence (per-task, fallback global) ----
+function csrfTokenAssort() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; }
+
+function collectFilterValues() {
+    const vals = {};
+    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+        if (el.value !== undefined && el.value !== '') vals[el.id] = el.value;
+    });
+    return vals;
+}
+
+function saveSettings() {
+    const payload = {
+        column_order: columnOrder,
+        visible_columns: visibleCols,
+        column_widths: columnWidths,
+        active_filters: activeFilters,
+        filter_values: collectFilterValues(),
+    };
+    try {
+        localStorage.setItem('assort_cols', JSON.stringify(visibleCols));
+        localStorage.setItem('assort_filters', JSON.stringify(activeFilters));
+        localStorage.setItem('assort_order', JSON.stringify(columnOrder));
+        localStorage.setItem('assort_widths', JSON.stringify(columnWidths));
+    } catch (_) {}
+    fetch(`/assortment/settings/${TASK_ID}/`, {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrfTokenAssort(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    }).catch(() => {});
+}
+
+function applyFilterValues() {
+    // f_selected / f_correction are applied by buildDynamicFilters() from filterValues.
+}
+
+function loadSettings() {
+    return fetch(`/assortment/settings/${TASK_ID}/`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.ok && data.settings) {
+                const s = data.settings;
+                if (Array.isArray(s.column_order) && s.column_order.length) columnOrder = s.column_order;
+                if (Array.isArray(s.visible_columns) && s.visible_columns.length) visibleCols = s.visible_columns;
+                if (s.column_widths && typeof s.column_widths === 'object') columnWidths = s.column_widths;
+                if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
+                if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
+            } else {
+                loadLocalFallback();
+            }
+        })
+        .catch(() => loadLocalFallback());
+}
+function loadLocalFallback() {
+    try {
+        const oc = JSON.parse(localStorage.getItem('assort_order') || 'null'); if (oc) columnOrder = oc;
+        const vc = JSON.parse(localStorage.getItem('assort_cols') || 'null'); if (vc) visibleCols = vc;
+        const wd = JSON.parse(localStorage.getItem('assort_widths') || 'null'); if (wd) columnWidths = wd;
+        const af = JSON.parse(localStorage.getItem('assort_filters') || 'null'); if (af) activeFilters = af;
+    } catch (_) {}
+}
+
+// Main filter events
+document.getElementById('f-search').addEventListener('keydown', e => { if (e.key === 'Enter') resetAndLoad(); });
+loadSettings().then(() => {
+    buildHeader();
+    buildColumnPicker();
+    buildFilterPicker();
+
+    // Save corrections button
+    document.getElementById('save-corrections')?.addEventListener('click', function() {
+        saveCorrections();
+    });
+
+    // Load filter options from API
+    fetch(`/assortment/${TASK_ID}/filters/`)
+        .then(r => r.json())
+        .then(data => {
+            ALL_FILTERS.forEach(f => {
+                if (f.key === 'f_bl' && data.bl) f.options = data.bl;
+                if (f.key === 'f_pg' && data.pg) f.options = data.pg;
+                if (f.key === 'f_segment' && data.segment) f.options = data.segment;
+                if (f.key === 'f_surface' && data.surface) f.options = data.surface;
+                if (f.key === 'f_colour' && data.colour) f.options = data.colour;
+                if (f.key === 'f_collection' && data.collection) f.options = data.collection;
+            });
+            buildDynamicFilters();
+            applyFilterValues();
+        })
+        .catch(() => { buildDynamicFilters(); applyFilterValues(); });
+
+    loadPage();
+});
+
+// === ALL FUNCTION DEFINITIONS ===
+let selectedSkuId = null;
+let stockChart = null;
+
+function renderSalesPivot(data) {
+    const container = document.getElementById('sales-pivot');
+    // `c` referenced below is a leftover from the main table renderer; define
+    // a stub so widthStyle(c.key) resolves to '' instead of throwing.
+    const c = {};
+    if (!data.months.length || !Object.keys(data.channels).length) {
+        container.innerHTML = '<p class="text-gray-400 text-center py-4">Нет данных за период</p>';
+        return;
+    }
+    const fmt = v => v ? v.toLocaleString('ru-RU', {maximumFractionDigits: 0}) : '—';
+    let html = '<table class="w-full border-collapse text-xs"><thead><tr class="bg-gray-50">';
+    html += '<th class="px-2 py-1 border text-left sticky left-0 bg-gray-50 z-10">Канал / Клиент</th>';
+    data.months.forEach(m => { html += `<th class="px-2 py-1 border text-right whitespace-nowrap">${m}</th>`; });
+    html += '<th class="px-2 py-1 border text-right font-bold">Итого</th></tr></thead><tbody>';
+
+    // "Итого" row — clickable, collapsed by default
+    const totalChannel = data.channels['Итого'];
+    if (totalChannel) {
+        const totalClient = totalChannel['Все'] || {};
+        const grandTotal = Object.values(totalClient).reduce((a,b) => a+b, 0);
+        html += `<tr class="bg-blue-50 font-bold cursor-pointer total-row">`;
+        html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border sticky left-0 bg-blue-50 z-10"><span class="mr-1 text-gray-500">▶</span>Итого</td>`;
+        data.months.forEach(m => { html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right">${fmt(totalClient[m] || 0)}</td>`; });
+        html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right">${fmt(grandTotal)}</td></tr>`;
+    }
+
+    // Channel rows — hidden by default
+    for (const [channel, clients] of Object.entries(data.channels)) {
+        if (channel === 'Итого') continue;
+        const clientEntries = Object.entries(clients);
+        const channelTotal = clientEntries.reduce((sum, [, months]) => sum + Object.values(months).reduce((a,b) => a+b, 0), 0);
+        html += `<tr class="bg-gray-50 font-semibold cursor-pointer channel-row hidden" data-ch="${channel}">`;
+        html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border sticky left-0 bg-gray-50 z-10"><span class="mr-1 text-gray-400">▶</span>${channel}</td>`;
+        data.months.forEach(m => {
+            const val = clientEntries.reduce((sum, [, months]) => sum + (months[m] || 0), 0);
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right">${fmt(val)}</td>`;
+        });
+        html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right font-bold">${fmt(channelTotal)}</td></tr>`;
+        clientEntries.forEach(([client, months]) => {
+            const clientTotal = Object.values(months).reduce((a,b) => a+b, 0);
+            html += `<tr class="client-row hidden" data-ch="${channel}">`;
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border pl-6 sticky left-0 bg-white z-10 text-gray-600">${client}</td>`;
+            data.months.forEach(m => { html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right text-gray-600">${fmt(months[m] || 0)}</td>`; });
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 border text-right text-gray-600">${fmt(clientTotal)}</td></tr>`;
+        });
+    }
+    html += '</tbody></table>';
+    container.innerHTML = html;
+
+    // "Итого" click: expand/collapse all channels
+    document.querySelector('.total-row').addEventListener('click', () => {
+        const channels = document.querySelectorAll('.channel-row');
+        const isHidden = channels[0]?.classList.contains('hidden');
+        document.querySelector('.total-row span').textContent = isHidden ? '▼' : '▶';
+        channels.forEach(c => c.classList.toggle('hidden', !isHidden));
+        // When collapsing Итого, also collapse all clients
+        if (!isHidden) {
+            document.querySelectorAll('.client-row').forEach(r => r.classList.add('hidden'));
+            document.querySelectorAll('.channel-row span').forEach(s => s.textContent = '▶');
+        }
+    });
+
+    // Channel click: expand/collapse clients
+    document.querySelectorAll('.channel-row').forEach(row => {
+        row.addEventListener('click', () => {
+            const ch = row.dataset.ch;
+            const clients = document.querySelectorAll(`.client-row[data-ch="${CSS.escape(ch)}"]`);
+            const isHidden = clients[0]?.classList.contains('hidden');
+            row.querySelector('span').textContent = isHidden ? '▼' : '▶';
+            clients.forEach(c => c.classList.toggle('hidden', !isHidden));
+        });
+    });
+}
+
+function renderStockChart(data) {
+    if (!data.length) {
+        const el = document.getElementById('stock-chart');
+        if (el) el.parentElement.innerHTML = '<p class="text-gray-400 text-center py-4">Нет данных за период</p>';
+        return;
+    }
+    const ctx = document.getElementById('stock-chart').getContext('2d');
+    if (stockChart) stockChart.destroy();
+
+    // Show only 1st of month labels
+    const labels = data.map(d => {
+        const day = d.date.split('-')[2];
+        return day === '01' ? d.date.substring(0, 7) : '';
+    });
+
+    stockChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Остаток',
+                data: data.map(d => d.stock),
+                backgroundColor: 'rgba(59,130,246,0.6)',
+                borderColor: 'rgba(59,130,246,1)',
+                borderWidth: 0,
+                barPercentage: 1.0,
+                categoryPercentage: 1.0,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        // Show the exact day's date, not just the month prefix
+                        title: function(items) {
+                            const i = items[0].dataIndex;
+                            return (data[i] && data[i].date) ? data[i].date : '';
+                        },
+                        label: function(ctx) {
+                            const v = ctx.parsed.y;
+                            return 'Остаток: ' + (v != null ? v : '—');
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        callback: function(val, idx) { return labels[idx] || ''; },
+                        maxRotation: 0,
+                        autoSkip: false,
+                        font: { size: 9 },
+                        // Bold/darken the 1st-of-month ticks so month starts are obvious
+                        color: function(ctx) {
+                            return (labels[ctx.index]) ? '#111827' : '#9ca3af';
+                        }
+                    },
+                    // Vertical grid lines land exactly on the 1st of each month,
+                    // visually marking where a month begins/ends.
+                    grid: {
+                        display: true,
+                        drawOnChartArea: false,
+                        color: 'rgba(59,130,246,0.35)',
+                        lineWidth: 1,
+                        tickLength: 6
+                    }
+                },
+                y: {
+                    beginAtZero: true,
+                    ticks: { font: { size: 9 } }
+                }
+            }
+        }
+    });
+}
+
+function loadSalesPivot() {
+    const skuParam = selectedSkuId ? `?sku_id=${selectedSkuId}` : '';
+    fetch(`/assortment/${TASK_ID}/sales/${skuParam}`)
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('sales-status').textContent = `${Object.keys(data.channels).length} каналов`;
+            renderSalesPivot(data);
+        })
+        .catch(() => { document.getElementById('sales-status').textContent = 'Ошибка загрузки'; });
+}
+
+function loadStockChart() {
+    const skuParam = selectedSkuId ? `?sku_id=${selectedSkuId}` : '';
+    fetch(`/assortment/${TASK_ID}/stock/${skuParam}`)
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('stock-status').textContent = `${data.data.length} дн.`;
+            renderStockChart(data.data);
+        })
+        .catch(() => { document.getElementById('stock-status').textContent = 'Ошибка загрузки'; });
+}
+
+function selectSku(skuId, skuName, el) {
+    document.querySelectorAll('.sku-row-selected').forEach(r => r.classList.remove('sku-row-selected'));
+    if (selectedSkuId === skuId) {
+        selectedSkuId = null;
+        document.getElementById('selected-sku-label').textContent = '';
+    } else {
+        selectedSkuId = skuId;
+        document.getElementById('selected-sku-label').textContent = `— ${skuName}`;
+        el.closest('tr').classList.add('sku-row-selected');
+    }
+    loadSalesPivot();
+    loadStockChart();
+}
+
+// === RESIZE PANELS (main ↔ bottom) ===
+const resizeHandle = document.getElementById('resize-handle');
+const mainPanel = document.getElementById('main-panel');
+const bottomPanel = document.getElementById('bottom-panel');
+let isResizing = false, startY = 0, startMainH = 0;
+resizeHandle.addEventListener('mousedown', e => { isResizing = true; startY = e.clientY; startMainH = mainPanel.offsetHeight; document.body.style.cursor = 'row-resize'; document.body.style.userSelect = 'none'; });
+document.addEventListener('mousemove', e => { if (!isResizing) return; const d = e.clientY - startY; const newH = Math.max(80, startMainH + d); mainPanel.style.flex = `0 0 ${newH}px`; });
+document.addEventListener('mouseup', () => { if (isResizing) { isResizing = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; } });
+
+// === RESIZE PANELS (sales ↔ stock) ===
+const resizeHandle2 = document.getElementById('resize-handle-2');
+const salesSection = document.getElementById('sales-section');
+const stockSection = document.getElementById('stock-section');
+let isResizing2 = false, startY2 = 0, startSalesH = 0;
+resizeHandle2.addEventListener('mousedown', e => { isResizing2 = true; startY2 = e.clientY; startSalesH = salesSection.offsetHeight; document.body.style.cursor = 'row-resize'; document.body.style.userSelect = 'none'; e.stopPropagation(); });
+document.addEventListener('mousemove', e => { if (!isResizing2) return; const d = e.clientY - startY2; const newH = Math.max(50, startSalesH + d); salesSection.style.height = newH + 'px'; stockSection.style.height = (bottomPanel.offsetHeight - newH - 6) + 'px'; });
+document.addEventListener('mouseup', () => { if (isResizing2) { isResizing2 = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; } });
+
+// === INITIAL LOAD ===
+loadSalesPivot();
+loadStockChart();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+
+{% block title %}Настройки{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">Настройки системы</h1>
+
+<form method="post">
+    {% csrf_token %}
+
+    <!-- Параметры расчёта матрицы -->
+    <div class="bg-white rounded-lg shadow p-6 mb-6">
+        <h2 class="text-lg font-semibold mb-4">Параметры расчёта матрицы</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Уровень сервиса (%)</label>
+                <input type="number" name="service_level" value="{{ service_level }}" min="50" max="99" step="0.5"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Целевая доля заказов, которые должны быть удовлетворены со склада без дефицита (норма обслуживания).
+                    Напрямую влияет на страховой запас: чем выше уровень, тем больше запас нужно держать «про запас» на случай
+                    отклонений спроса и задержек поставки. Например, 95% означает, что в ~95% случаев товар будет в наличии.
+                    Используется в расчёте статистического страхового запаса (z-оценка нормального распределения).
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Процентиль объёма заказа для страхового запаса (%)</label>
+                <input type="number" name="safety_stock_percentile" value="{{ safety_stock_percentile|default:0 }}" min="0" max="100" step="1"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Дополнительный критерий страхового запаса. Итоговый страховой запас принимается равным
+                    МАКСИМУМУ между расчётным (статистическим или эмпирическим) страховым запасом и заданным
+                    процентилем объёма заказа. Процентиль берётся из распределения размеров заказов по артикулу:
+                    например, 90% означает, что страховой запас покроет объём заказа, превышаемый лишь в 10% случаев.
+                    Если 0 — критерий отключён и используется только расчётный страховой запас.
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Перцентиль сглаживания выбросов дневных продаж (%)</label>
+                <input type="number" name="smoothing_percentile" value="{{ smoothing_percentile|default:95 }}" min="0" max="100" step="1"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Порог усечения аномально крупных дневных продаж перед прогнозированием. Все не нулевые дни продаж артикула
+                    ранжируются по возрастанию; значение на заданном перцентиле (ближайшее реальное, без интерполяции) становится
+                    потолком. Любой день с продажами выше этого потолка заменяется на него — так крупные разовые отгрузки («проектные»
+                    продажи) не искажают среднее, сезонность и страховой запас. Например, 95% означает, что верхние 5% дней по объёму
+                    срезаются до уровня 95-го перцентиля. Тихие (нулевые) дни не трогаются.
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Новинки: период (мес.)</label>
+                <input type="number" name="new_product_months" value="{{ new_product_months }}" min="1" max="36"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Окно в месяцах, в течение которого артикул считается новинкой. Если первое поступление артикула
+                    на склад попадает в этот период относительно даты расчёта, он помечается признаком «новинка».
+                    Новинки обрабатываются особо: по ним чаще недостаточно истории продаж для надёжного прогноза,
+                    поэтому они могут исключаться из некоторых расчётов или получать консервативные нормативы.
+                </p>
+            </div>
+        </div>
+
+        <!-- ABC подгруппа -->
+        <div class="mt-4 pt-4 border-t">
+            <h3 class="text-sm font-semibold text-gray-600 mb-3">ABC-анализ (пороги по выручке внутри товарной группы)</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Группа А — топ (%)</label>
+                    <input type="number" name="abc_threshold_a" value="{{ abc_threshold_a }}" min="10" max="95"
+                        class="w-full border rounded-lg px-3 py-2">
+                    <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                        Доля накопленной выручки, отделяющая группу А. Артикулы, дающие топ указанного процента выручки
+                        внутри своей товарной группы, относятся к группе А (наиболее значимые). Например, 80% — топ-80%
+                        выручки = группа А. Порог считается внутри группы, а не по всему ассортименту, чтобы крупные
+                        и мелкие группы анализировались сопоставимо.
+                    </p>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Группа Б — до (%)</label>
+                    <input type="number" name="abc_threshold_b" value="{{ abc_threshold_b }}" min="50" max="99"
+                        class="w-full border rounded-lg px-3 py-2">
+                    <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                        Верхняя граница доли выручки для группы Б. Артикулы от порога группы А до этого значения
+                        относятся к группе Б, всё остальное — к группе С. Например, при A=80% и Б=95% группа Б —
+                        это артикулы с 80% по 95% накопленной выручки, а группа С — хвост свыше 95%.
+                        Группы используются для дифференциации периодов покрытия и приоритетов.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Пороговые значения -->
+    <div class="bg-white rounded-lg shadow p-6 mb-6">
+        <h2 class="text-lg font-semibold mb-4">Пороговые значения</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Мин. дней на складе</label>
+                <input type="number" name="min_days_in_stock" value="{{ min_days_in_stock }}" min="1" max="365"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Минимальное количество дней, в течение которых артикул должен физически присутствовать на складе,
+                    чтобы считаться стабильно складируемым. Артикулы с меньшим фактическим сроком присутствия могут
+                    исключаться из некоторых расчётов как «случайные» или единоразовые поставки.
+                    Помогает отфильтровать выбросы и разовые завозы при анализе ассортимента.
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Мин. дней с продажами</label>
+                <input type="number" name="min_days_with_sales" value="{{ min_days_with_sales }}" min="1" max="365"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Минимальное число дней с фактическими продажами, необходимое для построения прогноза спроса.
+                    Если по артикулу продано меньше дней, истории недостаточно для надёжного прогнозирования,
+                    и он либо получает упрощённый расчёт, либо помечается как низкодостоверный.
+                    Защищает от «шумных» рядов из 1–2 точек продаж.
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Количество медиан</label>
+                <input type="number" name="median_coefficient" value="{{ median_coefficient }}" min="1" max="20" step="0.5"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Множитель для очистки проектных (разовых крупных) продаж. Если дневная продажа превышает
+                    указанное число × медиану дневных продаж артикула, она считается проектной и заменяется на медиану,
+                    чтобы не искажать прогноз и страховой запас. Например, при значении 3 продажа > 3×медиана
+                    сглаживается. Чем выше число, тем мягче очистка (крупные продажи сохраняются).
+                </p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Принцип округления</label>
+                <input type="number" name="rounding_threshold" value="{{ rounding_threshold }}" min="0.01" max="0.99" step="0.1"
+                    class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Порог дробной части при округлении рассчитанных нормативов до целых единиц упаковки (паллет/коробок).
+                    0.3 — округление вверх, как только набралось 30% от упаковки; 0.5 — математическое округление;
+                    0.8 — только после 80% заполнения. Чем выше порог, тем реже дозаказываем «лишнее» и тем ниже
+                    итоговый запас, но выше риск нехватки на неполную упаковку.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Каналы сбыта -->
+    <div class="bg-white rounded-lg shadow p-6 mb-6">
+        <h2 class="text-lg font-semibold mb-2">Каналы сбыта</h2>
+        <p class="text-xs text-gray-500 mb-3">Каналы, которые по умолчанию используются при расчёте оптимизации и нормативов</p>
+        <div class="flex flex-wrap gap-3">
+            {% for ch in all_channels %}
+            <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" name="default_channels" value="{{ ch }}"
+                       {% if ch in default_channels %}checked{% endif %}
+                       class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                <span class="text-sm">{{ ch }}</span>
+            </label>
+            {% endfor %}
+            {% if not all_channels %}
+            <p class="text-sm text-gray-400">Нет данных о каналах сбыта. Импортируйте историю продаж.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Данные -->
+    <div class="bg-white rounded-lg shadow p-6 mb-6">
+        <h2 class="text-lg font-semibold mb-2">Источники данных</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Путь к остаткам</label>
+                <input type="text" name="stock_data_path" value="{{ stock_data_path }}"
+                       placeholder="E:\Data\Stock"
+                       class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-400 mt-1">Папка с файлами остатков (*.xlsx)</p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Путь к продажам</label>
+                <input type="text" name="sales_data_path" value="{{ sales_data_path }}"
+                       placeholder="E:\Data\Sales"
+                       class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-400 mt-1">Папка с файлами продаж (*.xlsx)</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-3">
+            <button type="button" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm"
+               onclick="if(confirm('Обновить остатки из файлов?')) document.getElementById('stock-form').submit();">
+                <i class="fas fa-sync-alt mr-1"></i> Обновить остатки
+            </button>
+            <button type="button" class="bg-teal-600 text-white px-4 py-2 rounded hover:bg-teal-700 text-sm"
+               onclick="if(confirm('Обновить продажи из файлов?')) document.getElementById('sales-form').submit();">
+                <i class="fas fa-sync-alt mr-1"></i> Обновить продажи
+            </button>
+            <span class="text-xs text-gray-500">Импорт из указанных папок</span>
+        </div>
+    </div>
+
+    <div class="flex justify-end">
+        <button type="submit" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+            <i class="fas fa-save mr-2"></i> Сохранить
+        </button>
+    </div>
+
+    <p class="text-xs text-gray-500 mt-6 leading-relaxed">
+        Подробное описание логики расчёта нормативов, классификации спроса (Syntetos–Boylan) и формул
+        страхового запаса — в документе
+        <a href="/docs/Методология%20расчета%20нормативов%20хранения.docx" class="text-blue-600 underline hover:text-blue-800" target="_blank" rel="noopener">
+            «Методология расчета нормативов хранения»</a>.
+        При изменении параметров пересчитайте нормативы заново, чтобы новые значения применились к расчёту.
+    </p>
+</form>
+
+<!-- Hidden forms for refresh -->
+<form id="stock-form" method="post" action="{% url 'core:stock_refresh' %}" style="display:none">
+    {% csrf_token %}
+</form>
+<form id="sales-form" method="post" action="{% url 'core:sales_refresh' %}" style="display:none">
+    {% csrf_token %}
+</form>
+
+<!-- Ссылки на дополнительные настройки -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mt-8">
+    <a href="{% url 'core:lead_time_settings' %}" class="bg-white rounded-lg shadow p-6 hover:shadow-lg transition block">
+        <h3 class="font-semibold mb-2"><i class="fas fa-truck mr-2 text-blue-600"></i> Lead Time</h3>
+        <p class="text-sm text-gray-500">Настройка по подразделениям (по умолчанию 21 день)</p>
+    </a>
+    <a href="{% url 'core:coverage_period_settings' %}" class="bg-white rounded-lg shadow p-6 hover:shadow-lg transition block">
+        <h3 class="font-semibold mb-2"><i class="fas fa-calendar mr-2 text-green-600"></i> Период покрытия</h3>
+        <p class="text-sm text-gray-500">Настройка по подразделениям и группам ABC</p>
+    </a>
+    <a href="{% url 'core:production_calendar' %}" class="bg-white rounded-lg shadow p-6 hover:shadow-lg transition block">
+        <h3 class="font-semibold mb-2"><i class="fas fa-calendar-alt mr-2 text-orange-600"></i> Произв. календарь</h3>
+        <p class="text-sm text-gray-500">Выходные и праздничные дни по подразделениям</p>
+    </a>
+    <a href="{% url 'core:forecast_models_settings' %}" class="bg-white rounded-lg shadow p-6 hover:shadow-lg transition block">
+        <h3 class="font-semibold mb-2"><i class="fas fa-chart-line mr-2 text-teal-600"></i> Модели прогноза</h3>
+        <p class="text-sm text-gray-500">Выбор моделей прогнозирования спроса</p>
+    </a>
+    <a href="{% url 'core:threshold_settings' %}" class="bg-white rounded-lg shadow p-6 hover:shadow-lg transition block">
+        <h3 class="font-semibold mb-2"><i class="fas fa-sliders-h mr-2 text-purple-600"></i> Пороги классификации</h3>
+        <p class="text-sm text-gray-500">CV и ADI для Syntetos-Boylan</p>
+    </a>
+</div>
+{% endblock %}

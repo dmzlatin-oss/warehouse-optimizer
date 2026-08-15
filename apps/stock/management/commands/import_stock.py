@@ -1,0 +1,120 @@
+"""Management command to import stock from Excel - FAST version."""
+import os
+from datetime import datetime
+from django.core.management.base import BaseCommand
+from openpyxl import load_workbook
+from apps.stock.models import StockLevel
+from apps.warehouses.models import Warehouse
+from apps.nomenclature.models import SKU
+
+
+class Command(BaseCommand):
+    help = 'Import stock levels from Excel files'
+
+    def add_arguments(self, parser):
+        parser.add_argument('file_path', type=str, help='Path to stock Excel file')
+        parser.add_argument('--warehouse-id', type=int, help='Warehouse ID')
+
+    def handle(self, *args, **options):
+        file_path = options['file_path']
+        warehouse_id = options.get('warehouse_id')
+        
+        if not os.path.exists(file_path):
+            self.stderr.write(self.style.ERROR(f'File not found: {file_path}'))
+            return
+        
+        self.stdout.write(f'Importing stock from {file_path}...')
+        
+        if warehouse_id:
+            warehouse = Warehouse.objects.get(id=warehouse_id)
+        else:
+            filename = os.path.basename(file_path).lower()
+            if 'balt' in filename:
+                warehouse = Warehouse.objects.filter(division__icontains='Балт').first()
+            elif 'ekaterinburg' in filename or 'екатеринбург' in filename:
+                warehouse = Warehouse.objects.filter(division__icontains='Екатеринбург').first()
+            else:
+                warehouse = Warehouse.objects.first()
+        
+        if not warehouse:
+            self.stderr.write(self.style.ERROR('Warehouse not found'))
+            return
+        
+        self.stdout.write(f'  Using warehouse: {warehouse.name}')
+        
+        # Pre-cache SKU codes
+        sku_cache = {}
+        for sku in SKU.objects.all().only('id', 'exchange_code'):
+            sku_cache[sku.exchange_code] = sku.id
+        
+        # Replace existing stock for this warehouse so re-imports replace data
+        # instead of accumulating rows (prevents unbounded DB growth).
+        deleted, _ = StockLevel.objects.filter(warehouse=warehouse).delete()
+        self.stdout.write(f'  Cleared {deleted} existing rows for {warehouse.name}')
+
+        wb = load_workbook(file_path)
+        ws = wb.active
+        headers = [cell.value for cell in ws[1]]
+        
+        batch = []
+        created = 0
+        errors = 0
+        batch_size = 5000
+        
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            try:
+                data = dict(zip(headers, row))
+                
+                article = data.get('article')
+                if not article:
+                    continue
+                
+                try:
+                    article_int = int(article)
+                except (ValueError, TypeError):
+                    errors += 1
+                    continue
+                
+                sku_id = sku_cache.get(article_int)
+                if not sku_id:
+                    errors += 1
+                    continue
+                
+                date_str = data.get('day', '')
+                if isinstance(date_str, datetime):
+                    date = date_str.date()
+                elif isinstance(date_str, str) and date_str:
+                    try:
+                        date = datetime.strptime(date_str, '%d.%m.%Y').date()
+                    except:
+                        continue
+                else:
+                    continue
+                
+                stock_val = data.get('stock', 0) or 0
+                
+                batch.append(StockLevel(
+                    warehouse=warehouse,
+                    sku_id=sku_id,
+                    date=date,
+                    stock_quantity=float(stock_val),
+                ))
+                
+                if len(batch) >= batch_size:
+                    StockLevel.objects.bulk_create(batch, ignore_conflicts=True)
+                    created += len(batch)
+                    self.stdout.write(f'  Imported {created} records...')
+                    batch = []
+                    
+            except Exception as e:
+                errors += 1
+                continue
+        
+        if batch:
+            StockLevel.objects.bulk_create(batch, ignore_conflicts=True)
+            created += len(batch)
+
+        self.stdout.write(self.style.SUCCESS(
+            f'Imported: {created} records, {errors} errors'
+        ))
+

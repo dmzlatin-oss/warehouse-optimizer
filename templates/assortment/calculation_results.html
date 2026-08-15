@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+
+{% block title %}Результаты расчета{% endblock %}
+
+{% block content %}
+<h1 class="text-xl font-bold mb-4">Результаты расчета</h1>
+
+<div class="bg-white rounded-lg shadow p-4 mb-4">
+    <form id="task-form" class="flex items-end gap-3">
+        <div>
+            <label class="block text-xs text-gray-500 mb-1">Задача оптимизации</label>
+            <select id="task-select" class="border rounded px-3 py-1.5 text-sm w-80">
+                {% for task in tasks %}
+                <option value="{{ task.id }}">#{{ task.id }} — {{ task.division }} ({{ task.created_at|date:"d.m.Y" }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <button type="button" onclick="loadResults()" class="bg-blue-600 text-white px-4 py-1.5 rounded text-sm hover:bg-blue-700">
+            Показать
+        </button>
+    </form>
+</div>
+
+<!-- Tabs: two matrices -->
+<div class="flex gap-1 mb-4 border-b border-gray-200" id="mode-tabs">
+    <button type="button" id="tab-auto" onclick="switchMode('auto')"
+        class="px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-600 -mb-px">
+        По авто-матрице
+    </button>
+    <button type="button" id="tab-corrected" onclick="switchMode('corrected')"
+        class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700">
+        По матрице с корректировками
+    </button>
+</div>
+
+<div id="results-container" class="hidden">
+    <!-- Task info -->
+    <div class="bg-white rounded-lg shadow p-4 mb-4">
+        <div class="grid grid-cols-6 gap-4 text-sm">
+            <div><span class="text-gray-500">Подразделение</span><p id="res-division" class="font-bold">-</p></div>
+            <div><span class="text-gray-500">Период</span><p id="res-period" class="font-bold">-</p></div>
+            <div><span class="text-gray-500">SKU в матрице</span><p id="res-sku" class="font-bold">-</p></div>
+            <div><span class="text-gray-500">Доля SKU в матрице</span><p id="res-sku-pct" class="font-bold">-</p></div>
+            <div><span class="text-gray-500">Покрытие (целевое)</span><p id="res-target" class="font-bold">-</p></div>
+            <div><span class="text-gray-500">Покрытие (факт)</span><p id="res-actual" class="font-bold text-green-700">-</p></div>
+        </div>
+    </div>
+
+    <!-- By Business Line -->
+    <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <div class="px-4 py-2 bg-gray-50 font-semibold text-sm cursor-pointer flex justify-between" onclick="toggleSection('bl')">
+            <span><i class="fas fa-chevron-down mr-2" id="bl-icon"></i>По направлениям бизнеса</span>
+            <span id="bl-count" class="text-gray-400 text-xs"></span>
+        </div>
+        <div id="bl-table-container">
+            <table class="w-full text-xs table-fixed">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-3 py-1.5 text-left" style="width:25%">Направление</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">SKU</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Выручка</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Прибыль</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Кол-во</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Заказы</th>
+                    </tr>
+                </thead>
+                <tbody id="bl-table" class="divide-y divide-gray-100"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- By Product Group -->
+    <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <div class="px-4 py-2 bg-gray-50 font-semibold text-sm cursor-pointer flex justify-between" onclick="toggleSection('pg')">
+            <span><i class="fas fa-chevron-down mr-2" id="pg-icon"></i>По товарным группам</span>
+            <span id="pg-count" class="text-gray-400 text-xs"></span>
+        </div>
+        <div id="pg-table-container">
+            <table class="w-full text-xs table-fixed">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-3 py-1.5 text-left" style="width:25%">Группа</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">SKU</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Выручка</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Прибыль</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Кол-во</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%"></th>
+                    </tr>
+                </thead>
+                <tbody id="pg-table" class="divide-y divide-gray-100"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const fmt = v => v ? v.toLocaleString('ru-RU', {maximumFractionDigits: 0}) : '0';
+const fmtK = v => v ? (v >= 1000 ? (v / 1000).toLocaleString('ru-RU', {maximumFractionDigits: 1}) + 'k' : fmt(v)) : '0';
+const fmtPct = v => v ? v.toFixed(1) + '%' : '0%';
+const pctColor = (pct, target) => pct >= target ? 'text-green-600 font-bold' : 'text-red-600';
+
+function toggleSection(section) {
+    const container = document.getElementById(`${section}-table-container`);
+    const icon = document.getElementById(`${section}-icon`);
+    container.classList.toggle('hidden');
+    icon.classList.toggle('fa-chevron-down');
+    icon.classList.toggle('fa-chevron-right');
+}
+
+let currentMode = 'auto';
+
+function switchMode(mode) {
+    currentMode = mode;
+    // Update tab styling
+    const autoTab = document.getElementById('tab-auto');
+    const corrTab = document.getElementById('tab-corrected');
+    if (mode === 'auto') {
+        autoTab.className = 'px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-600 -mb-px';
+        corrTab.className = 'px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700';
+    } else {
+        corrTab.className = 'px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-600 -mb-px';
+        autoTab.className = 'px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700';
+    }
+    // Reload results for the selected matrix (only if a task is already shown)
+    if (!document.getElementById('results-container').classList.contains('hidden')) {
+        loadResults();
+    }
+}
+
+function loadResults() {
+    const taskId = document.getElementById('task-select').value;
+    if (!taskId) return;
+
+    fetch(`/assortment/results/${taskId}/api/?mode=${currentMode}`)
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('results-container').classList.remove('hidden');
+            const target = data.target_coverage;
+
+            // Task info
+            document.getElementById('res-division').textContent = data.division;
+            document.getElementById('res-period').textContent = data.date_from && data.date_to ? `${data.date_from} — ${data.date_to}` : 'Вся история';
+            document.getElementById('res-sku').textContent = `${data.sku_count} / ${data.total_sku_count}`;
+            const skuShare = data.total_sku_count > 0 ? (data.sku_count / data.total_sku_count * 100) : 0;
+            document.getElementById('res-sku-pct').textContent = skuShare.toFixed(1) + '%';
+            document.getElementById('res-target').textContent = target + '%';
+            document.getElementById('res-actual').textContent = data.coverage.toFixed(1) + '%';
+
+            // Clear previous rows so only the last selected version remains
+            document.getElementById('bl-table').innerHTML = '';
+            document.getElementById('pg-table').innerHTML = '';
+
+            // Business line breakdown
+            const blTable = document.getElementById('bl-table');
+            document.getElementById('bl-count').textContent = `${data.by_business_line.length} направлений`;
+            data.by_business_line.forEach(bl => {
+                const cs = bl.coverage_share || {};
+                blTable.innerHTML += `<tr class="hover:bg-gray-50">
+                    <td class="px-3 py-1.5 font-medium" style="width:25%">${bl.name}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.sku_count)}/${fmt(bl.total_sku_count)} <span class="${pctColor(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0, target)}">${fmtPct(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(bl.revenue)}/${fmtK(bl.total_revenue)} <span class="${pctColor(cs.revenue || 0, target)}">${fmtPct(cs.revenue || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(bl.profit)}/${fmtK(bl.total_profit)} <span class="${pctColor(cs.profit || 0, target)}">${fmtPct(cs.profit || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.quantity)}/${fmt(bl.total_quantity)} <span class="${pctColor(cs.quantity || 0, target)}">${fmtPct(cs.quantity || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.orders)}/${fmt(bl.total_orders)} <span class="${pctColor(cs.orders || 0, target)}">${fmtPct(cs.orders || 0)}</span></td>
+                </tr>`;
+            });
+
+            // Product group breakdown
+            const pgTable = document.getElementById('pg-table');
+            document.getElementById('pg-count').textContent = `${data.by_product_group.length} групп`;
+            data.by_product_group.forEach(pg => {
+                const cs = pg.coverage_share || {};
+                pgTable.innerHTML += `<tr class="hover:bg-gray-50">
+                    <td class="px-3 py-1.5 font-medium" style="width:25%">${pg.name}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.sku_count)}/${fmt(pg.total_sku_count)} <span class="${pctColor(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0, target)}">${fmtPct(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(pg.revenue)}/${fmtK(pg.total_revenue)} <span class="${pctColor(cs.revenue || 0, target)}">${fmtPct(cs.revenue || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(pg.profit)}/${fmtK(pg.total_profit)} <span class="${pctColor(cs.profit || 0, target)}">${fmtPct(cs.profit || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.quantity)}/${fmt(pg.total_quantity)} <span class="${pctColor(cs.quantity || 0, target)}">${fmtPct(cs.quantity || 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%"></td>
+                </tr>`;
+            });
+        })
+        .catch(err => alert('Ошибка: ' + err));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('task-select').value) loadResults();
+});
+</script>
+{% endblock %}

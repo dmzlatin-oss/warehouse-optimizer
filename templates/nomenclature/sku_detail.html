@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}SKU {{ sku.exchange_code }}{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+    <a href="{% url 'nomenclature:sku_list' %}" class="text-blue-600 hover:text-blue-800">
+        <i class="fas fa-arrow-left mr-1"></i> Назад к списку
+    </a>
+</div>
+
+<div class="max-w-3xl">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h1 class="text-xl font-bold mb-4">{{ sku.name }}</h1>
+        <dl class="grid grid-cols-2 gap-4">
+            <div><dt class="text-gray-500 text-sm">Код обмена</dt><dd class="font-medium">{{ sku.exchange_code }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Артикул</dt><dd class="font-medium">{{ sku.article }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Направление</dt><dd class="font-medium">{{ sku.business_line|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Группа</dt><dd class="font-medium">{{ sku.product_group|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Серия</dt><dd class="font-medium">{{ sku.series|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Коллекция</dt><dd class="font-medium">{{ sku.collection|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Размер</dt><dd class="font-medium">{{ sku.size|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Цвет</dt><dd class="font-medium">{{ sku.colour|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Поверхность</dt><dd class="font-medium">{{ sku.surface_type|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Ед. измерения</dt><dd class="font-medium">{{ sku.unit_of_measure }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Упаковка</dt><dd class="font-medium">{{ sku.package_type|default:"-" }}</dd></div>
+            <div><dt class="text-gray-500 text-sm">Статус</dt><dd class="font-medium">{% if sku.is_active %}Активен{% elif sku.discontinued %}Снят{% else %}Неактивен{% endif %}</dd></div>
+        </dl>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+
+{% block title %}Дашборд - Оптимизация складов{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">Дашборд</h1>
+
+<!-- KPI Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center">
+            <div class="p-3 bg-blue-100 rounded-full">
+                <i class="fas fa-boxes-stacked text-blue-600 text-xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-gray-500 text-sm">Всего SKU</p>
+                <p id="total-skus" class="text-2xl font-bold">-</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center">
+            <div class="p-3 bg-green-100 rounded-full">
+                <i class="fas fa-shopping-cart text-green-600 text-xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-gray-500 text-sm">Записей продаж</p>
+                <p id="total-sales-records" class="text-2xl font-bold">-</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center">
+            <div class="p-3 bg-yellow-100 rounded-full">
+                <i class="fas fa-shield-halved text-yellow-600 text-xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-gray-500 text-sm">Средний SS</p>
+                <p id="avg-safety-stock" class="text-2xl font-bold">-</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="flex items-center">
+            <div class="p-3 bg-purple-100 rounded-full">
+                <i class="fas fa-ruble-sign text-purple-600 text-xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-gray-500 text-sm">Общая выручка</p>
+                <p id="total-revenue" class="text-2xl font-bold">-</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Charts Row -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h2 class="text-lg font-semibold mb-4">Продажи по месяцам</h2>
+        <canvas id="monthlyChart" height="200"></canvas>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+        <h2 class="text-lg font-semibold mb-4">Продажи по складам</h2>
+        <canvas id="warehouseChart" height="200"></canvas>
+    </div>
+</div>
+
+<!-- Second Charts Row -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h2 class="text-lg font-semibold mb-4">Топ-10 SKU по выручке</h2>
+        <div id="top-skus" class="space-y-2">
+            <p class="text-gray-400">Загрузка...</p>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+        <h2 class="text-lg font-semibold mb-4">Бизнес-направления</h2>
+        <canvas id="businessLineChart" height="200"></canvas>
+    </div>
+</div>
+
+<!-- Quick Actions -->
+<div class="bg-white rounded-lg shadow p-6">
+    <h2 class="text-lg font-semibold mb-4">Быстрые действия</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <a href="{% url 'assortment:run_optimization' %}" class="block p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition">
+            <i class="fas fa-diagram-project text-blue-600 text-2xl mb-2"></i>
+            <p class="font-medium">Оптимизация ассортимента</p>
+            <p class="text-sm text-gray-500">Запустить CP-SAT оптимизацию</p>
+        </a>
+
+        <a href="{% url 'storage_standards:run_calculation' %}" class="block p-4 bg-green-50 rounded-lg hover:bg-green-100 transition">
+            <i class="fas fa-calculator text-green-600 text-2xl mb-2"></i>
+            <p class="font-medium">Расчет нормативов</p>
+            <p class="text-sm text-gray-500">Прогноз + Safety Stock</p>
+        </a>
+
+        <a href="{% url 'exports:generate_export' %}" class="block p-4 bg-purple-50 rounded-lg hover:bg-purple-100 transition">
+            <i class="fas fa-file-export text-purple-600 text-2xl mb-2"></i>
+            <p class="font-medium">Экспорт данных</p>
+            <p class="text-sm text-gray-500">Выгрузить в Excel</p>
+        </a>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+fetch('/api/kpi/')
+    .then(r => r.json())
+    .then(data => {
+        document.getElementById('total-skus').textContent = data.total_skus.toLocaleString();
+        document.getElementById('total-sales-records').textContent = (data.total_sales_records || 0).toLocaleString();
+        document.getElementById('avg-safety-stock').textContent = Math.round(data.avg_safety_stock).toLocaleString();
+        document.getElementById('total-revenue').textContent = new Intl.NumberFormat('ru-RU', {
+            style: 'currency', currency: 'RUB', maximumFractionDigits: 0
+        }).format(data.total_revenue || 0);
+
+        // Monthly sales chart
+        if (data.monthly_sales && data.monthly_sales.length > 0) {
+            const ctx0 = document.getElementById('monthlyChart').getContext('2d');
+            new Chart(ctx0, {
+                type: 'line',
+                data: {
+                    labels: data.monthly_sales.map(m => {
+                        const d = new Date(m.month);
+                        return d.toLocaleDateString('ru-RU', {month:'short', year:'2-digit'});
+                    }),
+                    datasets: [{
+                        label: 'Выручка',
+                        data: data.monthly_sales.map(m => m.total),
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59,130,246,0.1)',
+                        fill: true,
+                        tension: 0.3
+                    }]
+                },
+                options: { plugins: { legend: { display: false } } }
+            });
+        }
+
+        // Warehouse pie chart
+        if (data.sales_by_warehouse && data.sales_by_warehouse.length > 0) {
+            const ctx = document.getElementById('warehouseChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: data.sales_by_warehouse.map(w => w.warehouse__name || 'Неизвестно'),
+                    datasets: [{
+                        data: data.sales_by_warehouse.map(w => parseInt(w.count)),
+                        backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
+                    }]
+                }
+            });
+        }
+
+        // Business line chart
+        if (data.sales_by_business_line && data.sales_by_business_line.length > 0) {
+            const ctx2 = document.getElementById('businessLineChart').getContext('2d');
+            new Chart(ctx2, {
+                type: 'bar',
+                data: {
+                    labels: data.sales_by_business_line.map(b => b.sku__business_line__name || 'Другое'),
+                    datasets: [{
+                        label: 'Выручка',
+                        data: data.sales_by_business_line.map(b => parseFloat(b.total)),
+                        backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444']
+                    }]
+                },
+                options: { indexAxis: 'y', plugins: { legend: { display: false } } }
+            });
+        }
+
+        // Top SKUs
+        if (data.top_skus && data.top_skus.length > 0) {
+            const container = document.getElementById('top-skus');
+            container.innerHTML = data.top_skus.map((s, i) => `
+                <div class="flex items-center justify-between p-2 bg-gray-50 rounded">
+                    <span class="text-sm">${i+1}. ${s.sku__name || s.sku__exchange_code}</span>
+                    <span class="text-sm font-medium text-green-600">${new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 0}).format(s.total)} ₽</span>
+                </div>
+            `).join('');
+        }
+    })
+    .catch(err => console.error('KPI load error:', err));
+</script>
+{% endblock %}

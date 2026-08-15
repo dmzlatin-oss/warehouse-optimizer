@@ -1,0 +1,104 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Оптимизация складов{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        .sidebar { width: 250px; min-height: 100vh; }
+        .content { margin-left: 250px; }
+        .nav-link { transition: all 0.2s; }
+        .nav-link:hover { background-color: rgba(255,255,255,0.1); }
+        .nav-link.active { background-color: rgba(59, 130, 246, 0.2); border-left: 3px solid #3b82f6; }
+    </style>
+    {% block extra_css %}{% endblock %}
+</head>
+<body class="bg-gray-100">
+    <!-- Sidebar -->
+    <aside class="sidebar bg-gray-800 text-white fixed flex flex-col">
+        <div class="p-4">
+            <h1 class="text-xl font-bold">
+                <i class="fas fa-warehouse mr-2"></i>
+                Оптимизация складов
+            </h1>
+        </div>
+        <nav class="mt-4 flex-1">
+            <a href="{% url 'analytics:dashboard' %}" class="nav-link block px-4 py-3 {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
+                <i class="fas fa-chart-line mr-2"></i> Дашборд
+            </a>
+            <a href="{% url 'assortment:task_list' %}" class="nav-link block px-4 py-3 {% if 'assortment' in request.path and 'compare' not in request.path %}active{% endif %}">
+                <i class="fas fa-diagram-project mr-2"></i> Расчет
+            </a>
+            <a href="{% url 'assortment:compare_versions' %}" class="nav-link block px-4 py-2 pl-10 text-xs {% if 'compare' in request.path %}active{% endif %}">
+                <i class="fas fa-code-compare mr-2"></i> Сравнение версий
+            </a>
+            <a href="{% url 'assortment:calculation_results' %}" class="nav-link block px-4 py-2 pl-10 text-xs {% if 'results' in request.path %}active{% endif %}">
+                <i class="fas fa-chart-pie mr-2"></i> Результаты расчета
+            </a>
+            <a href="{% url 'core:settings_list' %}" class="nav-link block px-4 py-3 {% if 'settings' in request.path and 'lead-time' not in request.path and 'coverage' not in request.path %}active{% endif %}">
+                <i class="fas fa-cog mr-2"></i> Настройки
+            </a>
+            <a href="{% url 'core:lead_time_settings' %}" class="nav-link block px-4 py-2 pl-10 text-xs {% if 'lead-time' in request.path %}active{% endif %}">
+                <i class="fas fa-truck mr-2"></i> Lead Time
+            </a>
+            <a href="{% url 'core:coverage_period_settings' %}" class="nav-link block px-4 py-2 pl-10 text-xs {% if 'coverage' in request.path %}active{% endif %}">
+                <i class="fas fa-calendar mr-2"></i> Период покрытия
+            </a>
+        </nav>
+        <div class="border-t border-gray-700">
+            <a href="{% url 'warehouses:warehouse_list' %}" class="nav-link block px-4 py-3 {% if 'warehouse' in request.path %}active{% endif %}">
+                <i class="fas fa-building mr-2"></i> Склады
+            </a>
+            <a href="{% url 'nomenclature:sku_list' %}" class="nav-link block px-4 py-3 {% if 'nomenclature' in request.path %}active{% endif %}">
+                <i class="fas fa-boxes-stacked mr-2"></i> Номенклатура
+            </a>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="content">
+        <!-- Top Bar -->
+        <header class="bg-white shadow-sm p-4 flex justify-between items-center">
+            <div>
+                {% if current_warehouse %}
+                <span class="text-gray-600">
+                    <i class="fas fa-warehouse mr-1"></i>
+                    {{ current_warehouse.name }}
+                </span>
+                {% else %}
+                <span class="text-gray-400">Все склады</span>
+                {% endif %}
+            </div>
+            <div class="flex items-center space-x-4">
+                <span class="text-gray-600">{{ user.username }}</span>
+                <a href="{% url 'admin:index' %}" class="text-gray-600 hover:text-gray-800">
+                    <i class="fas fa-cog"></i>
+                </a>
+            </div>
+        </header>
+
+        <!-- Messages -->
+        {% if messages %}
+        <div class="p-4">
+            {% for message in messages %}
+            <div class="mb-4 p-4 rounded {% if message.tags == 'success' %}bg-green-100 text-green-800{% elif message.tags == 'error' %}bg-red-100 text-red-800{% else %}bg-blue-100 text-blue-800{% endif %}">
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <!-- Page Content -->
+        <div class="p-6">
+            {% block content %}{% endblock %}
+        </div>
+    </main>
+
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}Список складов{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-4">Склады <span id="total-count" class="text-base text-gray-500"></span></h1>
+
+<div class="bg-white rounded-lg shadow overflow-hidden">
+    <!-- Filter bar -->
+    <div class="bg-gray-50 p-3 border-b flex flex-wrap gap-2 items-center text-xs">
+        <input type="text" id="f-search" placeholder="ID..."
+            class="border rounded px-2 py-1 w-20" data-filter>
+        <input type="text" id="f-name" placeholder="Название..."
+            class="border rounded px-2 py-1 w-48" data-filter>
+        <input type="text" id="f-code" placeholder="Код..."
+            class="border rounded px-2 py-1 w-28" data-filter>
+        <select id="f-division" class="border rounded px-2 py-1" data-filter>
+            <option value="">Подразделение</option>
+            {% for d in divisions %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+        </select>
+        <button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-2 py-1 font-medium">Сбросить все</button>
+    </div>
+
+    <!-- Scrollable table -->
+    <div id="table-container" style="max-height: 75vh; overflow-y: auto;">
+        <table class="w-full text-sm">
+            <thead class="bg-gray-100 sticky top-0 z-10">
+                <tr id="header-row"></tr>
+            </thead>
+            <tbody id="wh-rows" class="divide-y divide-gray-200"></tbody>
+        </table>
+        <div id="loading" class="py-4 text-center text-gray-400 text-sm">Загрузка...</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const PAGE_SIZE = 100;
+let currentPage = 1, totalPages = 1, loading = false;
+let currentSort = 'id', currentOrder = 'asc';
+
+const COLUMNS = [
+    { key: 'id', label: 'ID', sort: 'id', w: 'px-3 py-2 text-left' },
+    { key: 'name', label: 'Название', sort: 'name', w: 'px-3 py-2 text-left' },
+    { key: 'code', label: 'Код', sort: 'code', w: 'px-3 py-2 text-left' },
+    { key: 'division', label: 'Подразделение', sort: 'division', w: 'px-3 py-2 text-left' },
+    { key: 'active', label: 'Активен', sort: null, w: 'px-3 py-2 text-center' },
+];
+
+function buildHeader() {
+    document.getElementById('header-row').innerHTML = COLUMNS.map(c => {
+        if (!c.sort) return `<th class="${c.w} border-b">${c.label}</th>`;
+        const arrow = c.sort === currentSort ? (currentOrder === 'asc' ? ' &#9650;' : ' &#9660;') : '';
+        return `<th class="${c.w} cursor-pointer hover:bg-gray-200 select-none border-b" onclick="sortBy('${c.sort}')">${c.label}${arrow}</th>`;
+    }).join('');
+}
+
+function sortBy(field) {
+    if (currentSort === field) currentOrder = currentOrder === 'asc' ? 'desc' : 'asc';
+    else { currentSort = field; currentOrder = 'asc'; }
+    buildHeader();
+    resetAndLoad();
+}
+
+function buildParams() {
+    const p = new URLSearchParams();
+    p.set('page', currentPage);
+    p.set('page_size', PAGE_SIZE);
+    p.set('sort', currentSort);
+    p.set('order', currentOrder);
+    [['f-search','search'],['f-name','name'],['f-code','code'],['f-division','division']].forEach(([id, key]) => {
+        const v = document.getElementById(id)?.value?.trim();
+        if (v) p.set(key, v);
+    });
+    return p;
+}
+
+function renderRow(r) {
+    return `<tr class="hover:bg-blue-50">
+        <td class="px-3 py-2 text-gray-500">${r.id}</td>
+        <td class="px-3 py-2 font-medium">${r.name}</td>
+        <td class="px-3 py-2 text-gray-500">${r.code}</td>
+        <td class="px-3 py-2"><span class="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800">${r.division}</span></td>
+        <td class="px-3 py-2 text-center">${r.active ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>'}</td>
+    </tr>`;
+}
+
+function loadPage() {
+    if (loading || currentPage > totalPages) return;
+    loading = true;
+    document.getElementById('loading').style.display = '';
+
+    fetch('/warehouses/api/?' + buildParams())
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('total-count').textContent = `(${data.total})`;
+            totalPages = data.pages;
+            const tbody = document.getElementById('wh-rows');
+            data.rows.forEach(r => tbody.insertAdjacentHTML('beforeend', renderRow(r)));
+            loading = false;
+            document.getElementById('loading').textContent = currentPage >= totalPages ? 'Все записи загружены' : '';
+            document.getElementById('loading').style.display = currentPage >= totalPages ? '' : 'none';
+            currentPage++;
+        })
+        .catch(() => { loading = false; document.getElementById('loading').textContent = 'Ошибка загрузки'; });
+}
+
+function resetAndLoad() {
+    currentPage = 1; totalPages = 1;
+    document.getElementById('wh-rows').innerHTML = '';
+    loadPage();
+}
+
+function resetFilters() {
+    document.querySelectorAll('[data-filter]').forEach(el => el.value = '');
+    resetAndLoad();
+}
+
+document.getElementById('table-container').addEventListener('scroll', function() {
+    if (this.scrollTop + this.clientHeight >= this.scrollHeight - 200) loadPage();
+});
+
+document.querySelectorAll('[data-filter]').forEach(el => {
+    if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') resetAndLoad(); });
+    else el.addEventListener('change', resetAndLoad);
+});
+
+buildHeader();
+loadPage();
+</script>
+{% endblock %}

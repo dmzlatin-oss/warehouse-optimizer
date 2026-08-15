@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Пороги классификации — Настройки{% endblock %}
+
+{% block content %}
+<div class="p-6">
+    <div class="flex items-center gap-3 mb-6">
+        <a href="{% url 'core:settings_list' %}" class="text-blue-600 hover:text-blue-800">
+            <i class="fas fa-arrow-left"></i>
+        </a>
+        <h1 class="text-2xl font-bold">Пороги классификации спроса</h1>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6 max-w-xl">
+        <p class="text-sm text-gray-600 mb-4">
+            Пороговые значения для классификации типа спроса по методу Syntetos-Boylan.
+            На основе CV (коэффициент вариации) и ADI (средний интервал между продажами в рабочих днях).
+        </p>
+
+        <form method="post" class="space-y-4">
+            {% csrf_token %}
+            
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Порог CV</label>
+                <input type="number" name="cv_threshold" value="{{ cv_threshold }}" step="0.01" min="0" max="10"
+                       class="w-full border rounded px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1">
+                    CV &lt; порога = стабильный спрос. По умолчанию: 0.5
+                </p>
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Порог ADI (рабочие дни)</label>
+                <input type="number" name="adi_threshold" value="{{ adi_threshold }}" step="1" min="1" max="365"
+                       class="w-full border rounded px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1">
+                    ADI &lt; порога = регулярный спрос. По умолчанию: 21 (≈ 1 месяц)
+                </p>
+            </div>
+
+            <div class="border-t pt-4">
+                <label class="block text-sm font-medium text-gray-700 mb-1">Количество медиан</label>
+                <input type="number" name="median_coefficient" value="{{ median_coefficient }}" step="0.5" min="1" max="20"
+                       class="w-full border rounded px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1">
+                    Если дневная продажа &gt; N × медиана — это проектная продажа, заменяется на медиану. По умолчанию: 3.0
+                </p>
+            </div>
+
+            <div class="bg-gray-50 rounded p-3 text-xs">
+                <p class="font-semibold mb-2">Матрица классификации:</p>
+                <table class="w-full text-center">
+                    <tr>
+                        <td class="p-1"></td>
+                        <td class="p-1 font-medium">ADI &lt; {{ adi_threshold }}</td>
+                        <td class="p-1 font-medium">ADI ≥ {{ adi_threshold }}</td>
+                    </tr>
+                    <tr>
+                        <td class="p-1 font-medium text-right">CV &lt; {{ cv_threshold }}</td>
+                        <td class="p-1 bg-green-100 text-green-800 rounded-tl">Smooth<br><span class="text-[10px]">(стабильный)</span></td>
+                        <td class="p-1 bg-yellow-100 text-yellow-800">Intermittent<br><span class="text-[10px]">(прерывистый)</span></td>
+                    </tr>
+                    <tr>
+                        <td class="p-1 font-medium text-right">CV ≥ {{ cv_threshold }}</td>
+                        <td class="p-1 bg-orange-100 text-orange-800">Erratic<br><span class="text-[10px]">(нестабильный)</span></td>
+                        <td class="p-1 bg-red-100 text-red-800 rounded-br">Lumpy<br><span class="text-[10px]">(комковатый)</span></td>
+                    </tr>
+                </table>
+            </div>
+
+            <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                <i class="fas fa-save mr-1"></i> Сохранить
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}
