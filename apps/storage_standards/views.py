@@ -720,9 +720,14 @@ def _calculate_all_standards(task, recalculate=False):
     # run_forecasting -- never per-SKU). The production months are the first
     # `horizon` calendar months AFTER the chosen period end (anchor = date_to),
     # so f1/f2/f3 always carry the group's seasonal coefficient of those months.
-    seasonal_models = get_setting('forecast_models_seasonal', ['holt_winters']) or ['holt_winters']
-    if not isinstance(seasonal_models, list):
-        seasonal_models = [seasonal_models]
+    # Stored as a comma-separated string in SystemSetting -> split into a list.
+    _sm_raw = get_setting('forecast_models_seasonal', 'holt_winters') or 'holt_winters'
+    if isinstance(_sm_raw, str):
+        seasonal_models = [x.strip() for x in _sm_raw.split(',') if x.strip()]
+    elif isinstance(_sm_raw, list):
+        seasonal_models = _sm_raw
+    else:
+        seasonal_models = ['holt_winters']
     _horizon = 3
     if date_to is not None:
         production_month_indices = [

@@ -162,31 +162,24 @@ class HoltWintersModel(BaseForecastModel):
             return [float('nan')] * horizon
         
         try:
-            seasonal_periods = self.config.get('seasonal_periods', 12)
-            if self.seasonal_indices and len(self.seasonal_indices) >= 12:
-                # External group seasonality provided: fix seasonal_periods to 12
-                # and use the supplied indices directly (do not re-estimate).
-                seasonal_periods = 12
-            elif len(self.history) < 2 * seasonal_periods:
-                seasonal_periods = max(4, len(self.history) // 2)
-            
-            # Build ExponentialSmoothing kwargs
+            # Group seasonality is NOT estimated here -- it is applied externally
+            # in run_forecasting (a group-level multiplier keyed by calendar month,
+            # see `seasonal_models`). So Holt-Winters runs as a plain Holt-Linear
+            # trend model: estimate only level + trend, no internal seasonality.
+            # (If statsmodels were allowed to fit `seasonal`, every SKU would get
+            # its OWN seasonal shape, breaking the "single group seasonality" rule.)
             es_kwargs = {
                 'trend': 'add',
-                'seasonal': 'add',
-                'seasonal_periods': seasonal_periods,
+                'seasonal': None,
             }
-            
-            # Use product group seasonal indices if available
-            if self.seasonal_indices and len(self.seasonal_indices) >= seasonal_periods:
-                es_kwargs['initial_seasonal'] = self.seasonal_indices[:seasonal_periods]
-            
+
             fitted = ExponentialSmoothing(
                 self.history,
                 **es_kwargs
             ).fit(optimized=True)
-            
+
             result = fitted.forecast(horizon).tolist()
+
             # Mark invalid on non-finite; clamp negatives to 0 (negative is allowed,
             # just floored — but NaN/inf must exclude the model from ranking)
             if any(not np.isfinite(v) for v in result):
@@ -334,10 +327,17 @@ def run_forecasting(
             enabled_models = ['simple_average', 'moving_average', 'ses', 'holt', 'holt_winters', 'croston', 'sba', 'tsb']
     if seasonal_models is None:
         # Which models opt into group-seasonal handling (per-setting, per-model).
+        # Stored as a comma-separated string -> split into a list of model names.
         try:
             from apps.core.models import SystemSetting
             setting = SystemSetting.objects.get(key='forecast_models_seasonal', scope='global')
-            seasonal_models = setting.value or []
+            _raw = setting.value or []
+            if isinstance(_raw, str):
+                seasonal_models = [x.strip() for x in _raw.split(',') if x.strip()]
+            elif isinstance(_raw, list):
+                seasonal_models = _raw
+            else:
+                seasonal_models = []
         except Exception:
             seasonal_models = []
 
