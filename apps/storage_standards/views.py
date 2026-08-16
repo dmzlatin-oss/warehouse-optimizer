@@ -870,12 +870,14 @@ def _calculate_all_standards(task, recalculate=False):
         pkg_size = float(sku.standard_package_size or 0)
         is_new_sku = (sid in new_products or sid in stock_new)
 
-        # Special handling for new products or insufficient data
-        if is_new_sku or best_model == '-':
+        # New products are now calculated with the SAME norms as every other
+        # SKU (no pallet-only fallback). Keep a minimal guard only for SKUs that
+        # produced NO valid forecast at all ('нет данных') -> safe pallet default.
+        if best_model == 'нет данных':
             safety_stock = 0
             ss_method = 'none'
             rop = 0
-            max_stock = pkg_size  # One pallet
+            max_stock = pkg_size  # One pallet (no forecast -> safe default)
             avg_daily_forecast = 0
         else:
             # Working days in a typical month (from calendar)
