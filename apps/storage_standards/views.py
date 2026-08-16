@@ -402,6 +402,7 @@ def standards_model_mape_api(request, task_id):
     start = (page - 1) * page_size
     end = start + page_size
     rows_page = rows[start:end]
+    total = len(rows)
 
     return JsonResponse({
         'rows': rows_page,
