@@ -283,6 +283,12 @@ const ALL_COLUMNS = [
     { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
     { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
     { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
+    { key: 'collection', label: 'Коллекция', sort: 'collection', default: false },
+    { key: 'collection_year', label: 'Год коллекции', sort: 'collection_year', default: false },
+    { key: 'discontinued', label: 'Снят с пр-ва', sort: 'discontinued', default: false, bool: true },
+    { key: 'made_to_order', label: 'Под заказ', sort: 'made_to_order', default: false, bool: true },
+    { key: 'package_type', label: 'Тип упаковки', sort: 'package_type', default: false },
+    { key: 'unit_of_measure_ax', label: 'Ед.изм АХ', sort: 'unit_of_measure_ax', default: false },
 ];
 
 const ALL_FILTERS = [
@@ -299,6 +305,11 @@ const ALL_FILTERS = [
     { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
     { key: 'f_series', label: 'Серия', type: 'text' },
     { key: 'f_collection', label: 'Коллекция', type: 'select', options: [] },
+    { key: 'f_collection_year', label: 'Год коллекции', type: 'select', options: [] },
+    { key: 'f_discontinued', label: 'Снят с пр-ва', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_made_to_order', label: 'Под заказ', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_package_type', label: 'Тип упаковки', type: 'select', options: [] },
+    { key: 'f_unit_of_measure_ax', label: 'Ед.изм АХ', type: 'select', options: [] },
     { key: 'f_size', label: 'Формат', type: 'text' },
     { key: 'f_article', label: 'Артикул', type: 'text' },
 ];
@@ -495,7 +506,7 @@ function renderRow(r) {
         const v = r[c.key];
         if (c.key === 'abc_div' || c.key === 'abc_comp') {
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center"><span class="px-1 rounded ${abcColor(v)}">${v}</span></td>`;
-        } else if (c.key === 'is_new' || c.key === 'flagship' || c.key === 'active_article') {
+        } else if (c.key === 'is_new' || c.key === 'flagship' || c.key === 'active_article' || c.key === 'discontinued' || c.key === 'made_to_order') {
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center">${chk(v)}</td>`;
         } else if (c.key === 'selected') {
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center">${v ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-red-400">&#10007;</span>'}</td>`;

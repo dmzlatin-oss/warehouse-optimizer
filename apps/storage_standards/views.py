@@ -7,7 +7,6 @@ from django.db.models import OuterRef, Subquery
 from django.db import transaction
 from .models import StorageStandard, StorageStandardParams, ForecastResult, AssortmentStandard
 from .models import StorageStandardUserSettings, AssortmentModelMape
-from .tasks import run_storage_standards_task
 from apps.core.views import safe_int, safe_float
 
 
@@ -50,23 +49,15 @@ def task_detail(request, pk):
 
 @login_required
 def run_calculation(request):
-    from apps.warehouses.models import Warehouse
-    if request.method == 'POST':
-        warehouse_id = request.POST.get('warehouse_id')
-        service_level = safe_float(request.POST.get('service_level', 95), 95, lo=0, hi=100)
-        lead_time = safe_int(request.POST.get('lead_time', 21), 21, lo=0, hi=100000)
-        coverage_period = safe_int(request.POST.get('coverage_period', 45), 45, lo=0, hi=100000)
-        warehouse = get_object_or_404(Warehouse, pk=warehouse_id)
-        run_storage_standards_task.delay(
-            warehouse_id=warehouse.id,
-            service_level=service_level,
-            lead_time_days=lead_time,
-            coverage_period_days=coverage_period,
-        )
-        messages.success(request, 'Расчет нормативов запущен')
-        return redirect('storage_standards:task_list')
-    warehouses = Warehouse.objects.filter(is_active=True)
-    return render(request, 'storage_standards/run_calculation.html', {'warehouses': warehouses})
+    """Disabled.
+
+    Storage-standard calculation now runs exclusively from the assortment
+    document (standards_calculate -> _calculate_all_standards), which honours
+    the chosen period and applies group seasonality. This legacy warehouse-wide
+    path is intentionally turned off to keep a single source of truth.
+    """
+    messages.warning(request, 'Расчёт по складу отключён — используйте расчёт из документа ассортимента.')
+    return redirect('storage_standards:task_list')
 
 
 @login_required
@@ -223,9 +214,39 @@ def standards_model_mape_api(request, task_id):
     elif f_flagship == 'no': qs = qs.filter(sku__flagship_collection=False)
 
     f_collection = request.GET.get('f_collection', '').strip()
-    if f_collection: qs = qs.filter(sku__collection=f_collection)
+    if f_collection: pin_qs = pin_qs.filter(sku__collection=f_collection)
 
-    total = qs.count()
+    # Additional SKU / standard attributes (mirror of the main qs filters)
+    f_is_active = request.GET.get('f_is_active', '').strip()
+    if f_is_active == 'yes': pin_qs = pin_qs.filter(sku__is_active=True)
+    elif f_is_active == 'no': pin_qs = pin_qs.filter(sku__is_active=False)
+    f_discontinued = request.GET.get('f_discontinued', '').strip()
+    if f_discontinued == 'yes': pin_qs = pin_qs.filter(sku__discontinued=True)
+    elif f_discontinued == 'no': pin_qs = pin_qs.filter(sku__discontinued=False)
+    f_made_to_order = request.GET.get('f_made_to_order', '').strip()
+    if f_made_to_order == 'yes': pin_qs = pin_qs.filter(sku__made_to_order=True)
+    elif f_made_to_order == 'no': pin_qs = pin_qs.filter(sku__made_to_order=False)
+    f_collection_year = request.GET.get('f_collection_year', '').strip()
+    if f_collection_year: pin_qs = pin_qs.filter(sku__collection_year=f_collection_year)
+    f_package_type = request.GET.get('f_package_type', '').strip()
+    if f_package_type: pin_qs = pin_qs.filter(sku__package_type=f_package_type)
+    f_unit_of_measure_ax = request.GET.get('f_unit_of_measure_ax', '').strip()
+    if f_unit_of_measure_ax: pin_qs = pin_qs.filter(sku__unit_of_measure_ax=f_unit_of_measure_ax)
+    for get_min, get_max, field in [
+        ('f_demand_value_min', 'f_demand_value_max', 'demand_value'),
+        ('f_demand_share_min', 'f_demand_share_max', 'demand_share'),
+        ('f_user_safety_stock_min', 'f_user_safety_stock_max', 'user_safety_stock'),
+        ('f_user_reorder_point_min', 'f_user_reorder_point_max', 'user_reorder_point'),
+        ('f_user_max_stock_min', 'f_user_max_stock_max', 'user_max_stock'),
+        ('f_collection_year_min', 'f_collection_year_max', 'sku__collection_year'),
+    ]:
+        vmin = request.GET.get(get_min, '').strip()
+        vmax = request.GET.get(get_max, '').strip()
+        if vmin:
+            pin_qs = pin_qs.filter(**{f'{field}__gte': float(vmin)})
+        if vmax:
+            pin_qs = pin_qs.filter(**{f'{field}__lte': float(vmax)})
+
 
     # Sorting
     if sort in allowed_base:
@@ -695,6 +716,21 @@ def _calculate_all_standards(task, recalculate=False):
         else:
             return int(units) * pallet_size
 
+    # Seasonality configuration for the forecast (group-level, applied inside
+    # run_forecasting -- never per-SKU). The production months are the first
+    # `horizon` calendar months AFTER the chosen period end (anchor = date_to),
+    # so f1/f2/f3 always carry the group's seasonal coefficient of those months.
+    seasonal_models = get_setting('forecast_models_seasonal', ['holt_winters']) or ['holt_winters']
+    if not isinstance(seasonal_models, list):
+        seasonal_models = [seasonal_models]
+    _horizon = 3
+    if date_to is not None:
+        production_month_indices = [
+            (date_to.month - 1 + i) % 12 for i in range(1, _horizon + 1)
+        ]
+    else:
+        production_month_indices = None
+
     for sku in all_skus:
         sid = sku.id
         # SKUs not in the matrix (after correction) are kept in the list but
@@ -743,7 +779,27 @@ def _calculate_all_standards(task, recalculate=False):
             try:
                 # Get seasonal indices from product group (if available)
                 seasonal = group_seasonal.get(sku.product_group_id, None)
-                best_model, results = run_forecasting(history, test_months=min(3, len(history)//4), horizon=3, seasonal_indices=seasonal)
+                _test_months = min(3, len(history) // 4)
+                # Calendar month indices of the LAST `_test_months` months of the
+                # chosen period (for the backtest WAPE), and of the first `horizon`
+                # months AFTER the period (for production). Seasonal shape is applied
+                # to opted-in models inside run_forecasting using these indices.
+                _months_sorted = sorted(monthly_sales_cleaned.get(sid, {}).keys())
+                # Calendar month indices of the LAST `_test_months` months of the
+                # chosen period (these are the backtest hold-out months).
+                _test_idx = [
+                    (int(_months_sorted[-(_test_months - i)].split('-')[1]) - 1)
+                    for i in range(_test_months)
+                ] if _months_sorted else []
+                best_model, results = run_forecasting(
+                    history,
+                    test_months=_test_months,
+                    horizon=3,
+                    seasonal_indices=seasonal,
+                    seasonal_models=seasonal_models,
+                    test_month_indices=_test_idx,
+                    production_month_indices=production_month_indices,
+                )
                 if best_model is None:
                     # No model produced a valid forecast
                     best_model = 'нет данных'
@@ -752,23 +808,7 @@ def _calculate_all_standards(task, recalculate=False):
                 else:
                     mape = results[best_model]['wape'] * 100
                     forecast_values = results[best_model]['forecast']
-                    # Apply product-group seasonal multiplier to the chosen forecast
-                    # (variant 2): seasonality shape comes from the whole group, level
-                    # from the SKU. Indices are mean-normalized to 1.0, so the average
-                    # level is preserved while the seasonal shape is injected. Only for
-                    # models opted into seasonal handling (seasonal_models setting);
-                    # Holt-Winters is always included there, so it becomes "Holt + group
-                    # seasonality" without double-counting (it no longer estimates its own).
-                    if (seasonal and len(seasonal) >= 12 and best_model in seasonal_models
-                            and sid in monthly_sales_cleaned):
-                        months_sorted = sorted(monthly_sales_cleaned[sid].keys())
-                        if months_sorted:
-                            last_mi = int(months_sorted[-1].split('-')[1]) - 1
-                            forecast_values = [
-                                v * seasonal[(last_mi + 1 + i) % 12]
-                                for i, v in enumerate(forecast_values)
-                            ]
-                # Aggregate mean MAPE per model across all SKUs (used by the
+# Aggregate mean MAPE per model across all SKUs (used by the
                 # "Модели" tab to compare forecasting models). WAPE==0 (flat
                 # series) or inf/None (model failed on this series) is skipped
                 # for the average, but the model itself is always kept in the
@@ -970,6 +1010,7 @@ def standards_calculation_api(request, task_id):
             if search:
                 pin_qs = pin_qs.filter(
                     Q(sku__name__icontains=search) | Q(sku__article__icontains=search)
+                    | Q(sku__exchange_code__icontains=search)
                     | Q(sku__collection__icontains=search) | Q(sku__series__icontains=search))
             for param, field in [
                 ('f_bl', 'sku__business_line__name'), ('f_pg', 'sku__product_group__name'),
@@ -1034,6 +1075,7 @@ def standards_calculation_api(request, task_id):
                 'size': 'sku__size', 'colour': 'sku__colour', 'surface_type': 'sku__surface_type',
                 'price_segment': 'sku__price_segment', 'shipping_place': 'sku__shipping_place',
                 'package_type': 'sku__package_type', 'unit_of_measure': 'sku__unit_of_measure',
+                'unit_of_measure_ax': 'sku__unit_of_measure_ax',
                 'is_new': 'is_new', 'flagship_collection': 'sku__flagship_collection', 'discontinued': 'sku__discontinued',
                 'made_to_order': 'sku__made_to_order', 'is_active': 'sku__is_active',
                 'allowed_shipment_in_boxes': 'allowed_shipment_in_boxes', 'abc_div': 'abc_div',
@@ -1061,7 +1103,9 @@ def standards_calculation_api(request, task_id):
         qs = qs.filter(
             Q(sku__name__icontains=search) |
             Q(sku__article__icontains=search) |
-            Q(sku__exchange_code__icontains=search)
+            Q(sku__exchange_code__icontains=search) |
+            Q(sku__collection__icontains=search) |
+            Q(sku__series__icontains=search)
         )
 
     # Dynamic filters
@@ -1121,9 +1165,39 @@ def standards_calculation_api(request, task_id):
     f_collection = request.GET.get('f_collection', '').strip()
     if f_collection: qs = qs.filter(sku__collection=f_collection)
 
+    # Additional SKU / standard attributes (hidden by default in the UI)
+    f_is_active = request.GET.get('f_is_active', '').strip()
+    if f_is_active == 'yes': qs = qs.filter(sku__is_active=True)
+    elif f_is_active == 'no': qs = qs.filter(sku__is_active=False)
+    f_discontinued = request.GET.get('f_discontinued', '').strip()
+    if f_discontinued == 'yes': qs = qs.filter(sku__discontinued=True)
+    elif f_discontinued == 'no': qs = qs.filter(sku__discontinued=False)
+    f_made_to_order = request.GET.get('f_made_to_order', '').strip()
+    if f_made_to_order == 'yes': qs = qs.filter(sku__made_to_order=True)
+    elif f_made_to_order == 'no': qs = qs.filter(sku__made_to_order=False)
+    f_collection_year = request.GET.get('f_collection_year', '').strip()
+    if f_collection_year: qs = qs.filter(sku__collection_year=f_collection_year)
+    f_package_type = request.GET.get('f_package_type', '').strip()
+    if f_package_type: qs = qs.filter(sku__package_type=f_package_type)
+    f_unit_of_measure_ax = request.GET.get('f_unit_of_measure_ax', '').strip()
+    if f_unit_of_measure_ax: qs = qs.filter(sku__unit_of_measure_ax=f_unit_of_measure_ax)
+    for get_min, get_max, field in [
+        ('f_demand_value_min', 'f_demand_value_max', 'demand_value'),
+        ('f_demand_share_min', 'f_demand_share_max', 'demand_share'),
+        ('f_user_safety_stock_min', 'f_user_safety_stock_max', 'user_safety_stock'),
+        ('f_user_reorder_point_min', 'f_user_reorder_point_max', 'user_reorder_point'),
+        ('f_user_max_stock_min', 'f_user_max_stock_max', 'user_max_stock'),
+        ('f_collection_year_min', 'f_collection_year_max', 'sku__collection_year'),
+    ]:
+        vmin = request.GET.get(get_min, '').strip()
+        vmax = request.GET.get(get_max, '').strip()
+        if vmin:
+            qs = qs.filter(**{f'{field}__gte': float(vmin)})
+        if vmax:
+            qs = qs.filter(**{f'{field}__lte': float(vmax)})
+
     # Manual correction = the final matrix decision differs from the algorithm's
     # automatic selection (selected != auto_selected on the result item).
-    from django.db.models import Q
     f_correction = request.GET.get('f_correction', '').strip()
     if f_correction in ('yes', 'no'):
         differs = Q(result_item__selected=True, result_item__auto_selected=False) | \
@@ -1151,6 +1225,13 @@ def standards_calculation_api(request, task_id):
         'allowed_shipment_in_boxes': 'std.allowed_shipment_in_boxes',
         'standard_package_size': 'std.standard_package_size', 'box_package_size': 'std.box_package_size',
         'selected': 'ari.selected', 'auto_selected': 'ari.auto_selected',
+        'collection': 'sku.collection', 'collection_year': 'sku.collection_year',
+        'is_active': 'sku.is_active', 'discontinued': 'sku.discontinued',
+        'made_to_order': 'sku.made_to_order', 'package_type': 'sku.package_type',
+        'unit_of_measure_ax': 'sku.unit_of_measure_ax',
+        'demand_value': 'std.demand_value', 'demand_share': 'std.demand_share',
+        'user_safety_stock': 'std.user_safety_stock', 'user_reorder_point': 'std.user_reorder_point',
+        'user_max_stock': 'std.user_max_stock',
     }
 
     total = qs.count()
@@ -1169,8 +1250,8 @@ def standards_calculation_api(request, task_id):
     params = [task_id]
 
     if search:
-        where_parts.append('(sku.name LIKE %s OR sku.article LIKE %s OR sku.exchange_code LIKE %s)')
-        params.extend([f'%{search}%', f'%{search}%', f'%{search}%'])
+        where_parts.append('(sku.name LIKE %s OR sku.article LIKE %s OR sku.exchange_code LIKE %s OR sku.collection LIKE %s OR sku.series LIKE %s)')
+        params.extend([f'%{search}%', f'%{search}%', f'%{search}%', f'%{search}%', f'%{search}%'])
 
     for param_name, field in [
         ('f_bl', 'bl.name'), ('f_pg', 'pg.name'),
@@ -1247,7 +1328,43 @@ def standards_calculation_api(request, task_id):
         where_parts.append('sku.collection = %s')
         params.append(f_collection)
 
-    f_correction = request.GET.get('f_correction', '').strip()
+    # Additional SKU / standard attribute filters (mirror of ORM filters)
+    f_is_active = request.GET.get('f_is_active', '').strip()
+    if f_is_active == 'yes': where_parts.append('sku.is_active = 1')
+    elif f_is_active == 'no': where_parts.append('sku.is_active = 0')
+    f_discontinued = request.GET.get('f_discontinued', '').strip()
+    if f_discontinued == 'yes': where_parts.append('sku.discontinued = 1')
+    elif f_discontinued == 'no': where_parts.append('sku.discontinued = 0')
+    f_made_to_order = request.GET.get('f_made_to_order', '').strip()
+    if f_made_to_order == 'yes': where_parts.append('sku.made_to_order = 1')
+    elif f_made_to_order == 'no': where_parts.append('sku.made_to_order = 0')
+    f_collection_year = request.GET.get('f_collection_year', '').strip()
+    if f_collection_year:
+        where_parts.append('sku.collection_year = %s')
+        params.append(f_collection_year)
+    f_package_type = request.GET.get('f_package_type', '').strip()
+    if f_package_type:
+        where_parts.append('sku.package_type = %s')
+        params.append(f_package_type)
+    f_unit_of_measure_ax = request.GET.get('f_unit_of_measure_ax', '').strip()
+    if f_unit_of_measure_ax:
+        where_parts.append('sku.unit_of_measure_ax = %s')
+        params.append(f_unit_of_measure_ax)
+    for get_min, get_max, field in [
+        ('f_demand_value_min', 'f_demand_value_max', 'std.demand_value'),
+        ('f_demand_share_min', 'f_demand_share_max', 'std.demand_share'),
+        ('f_user_safety_stock_min', 'f_user_safety_stock_max', 'std.user_safety_stock'),
+        ('f_user_reorder_point_min', 'f_user_reorder_point_max', 'std.user_reorder_point'),
+        ('f_user_max_stock_min', 'f_user_max_stock_max', 'std.user_max_stock'),
+        ('f_collection_year_min', 'f_collection_year_max', 'sku.collection_year'),
+    ]:
+        vmin = request.GET.get(get_min, '').strip()
+        vmax = request.GET.get(get_max, '').strip()
+        if vmin:
+            where_parts.append(f'{field} >= %s'); params.append(float(vmin))
+        if vmax:
+            where_parts.append(f'{field} <= %s'); params.append(float(vmax))
+
     if f_correction == 'yes': where_parts.append('ari.selected != ari.auto_selected')
     elif f_correction == 'no': where_parts.append('ari.selected = ari.auto_selected')
 
@@ -1286,11 +1403,15 @@ def standards_calculation_api(request, task_id):
         SELECT sku.id, sku.id AS sku_id, sku.exchange_code, sku.article, sku.name,
                sku.unit_of_measure, bl.name as bl_name, pg.name as pg_name,
                sku.series, sku.size, sku.colour, sku.surface_type, sku.price_segment,
-               sku.shipping_place,
+               sku.shipping_place, sku.collection, sku.collection_year,
+               sku.is_active, sku.discontinued, sku.made_to_order,
+               sku.package_type, sku.unit_of_measure_ax,
                std.is_new, std.abc_div, std.demand_type, std.adi, std.cv2,
                std.forecast_model, std.mape,
                std.forecast_m1, std.forecast_m2, std.forecast_m3,
+               std.demand_value, std.demand_share,
                std.safety_stock, std.reorder_point, std.max_stock,
+               std.user_safety_stock, std.user_reorder_point, std.user_max_stock,
                std.avg_daily_sales, std.avg_daily_forecast,
                std.period_sales_qty, std.period_revenue,
                std.lead_time_days, std.coverage_period_days, std.ss_method,
@@ -1323,8 +1444,17 @@ def standards_calculation_api(request, task_id):
                 'colour': row_dict['colour'], 'surface': row_dict['surface_type'],
                 'segment': row_dict['price_segment'],
                 'shipping_place': row_dict['shipping_place'] or '',
+                'collection': row_dict['collection'] or '',
+                'collection_year': row_dict['collection_year'],
+                'is_active': bool(row_dict['is_active']),
+                'discontinued': bool(row_dict['discontinued']),
+                'made_to_order': bool(row_dict['made_to_order']),
+                'package_type': row_dict['package_type'] or '',
+                'unit_of_measure_ax': row_dict['unit_of_measure_ax'] or '',
                 'is_new': bool(row_dict['is_new']), 'abc_div': row_dict['abc_div'],
                 'demand_type': row_dict['demand_type'],
+                'demand_value': safe_float(row_dict['demand_value']),
+                'demand_share': safe_float(row_dict['demand_share']),
                 'adi': safe_float(row_dict['adi']), 'cv2': safe_float(row_dict['cv2']),
                 'model': row_dict['forecast_model'], 'mape': safe_float(row_dict['mape']),
                 'f1': safe_float(row_dict['forecast_m1']),
@@ -1333,6 +1463,9 @@ def standards_calculation_api(request, task_id):
                 'rop': safe_float(row_dict['reorder_point']),
                 'safety_stock': safe_float(row_dict['safety_stock']),
                 'max_stock': safe_float(row_dict['max_stock']),
+                'user_safety_stock': safe_float(row_dict['user_safety_stock']),
+                'user_reorder_point': safe_float(row_dict['user_reorder_point']),
+                'user_max_stock': safe_float(row_dict['user_max_stock']),
                 'avg_daily_sales': safe_float(row_dict['avg_daily_sales']),
                 'avg_daily_forecast': safe_float(row_dict['avg_daily_forecast']),
                 'sales_qty': safe_float(row_dict['period_sales_qty']),
@@ -1497,6 +1630,9 @@ def standards_filter_options_api(request, task_id):
     model_set = set()
     shipping_set = set()
     collection_set = set()
+    collection_year_set = set()
+    package_type_set = set()
+    unit_of_measure_ax_set = set()
 
     for item in items:
         s = item.sku
@@ -1514,6 +1650,12 @@ def standards_filter_options_api(request, task_id):
             colour_set.add(s.colour)
         if s.collection:
             collection_set.add(s.collection)
+        if s.collection_year:
+            collection_year_set.add(s.collection_year)
+        if s.package_type:
+            package_type_set.add(s.package_type)
+        if s.unit_of_measure_ax:
+            unit_of_measure_ax_set.add(s.unit_of_measure_ax)
         if item.forecast_model:
             model_set.add(item.forecast_model)
         if s.shipping_place:
@@ -1527,6 +1669,9 @@ def standards_filter_options_api(request, task_id):
         'surface': sorted(surface_set),
         'colour': sorted(colour_set),
         'collection': sorted(collection_set),
+        'collection_year': sorted(collection_year_set),
+        'package_type': sorted(package_type_set),
+        'unit_of_measure_ax': sorted(unit_of_measure_ax_set),
         'model': sorted(model_set),
         'shipping_place': sorted(shipping_set),
     })

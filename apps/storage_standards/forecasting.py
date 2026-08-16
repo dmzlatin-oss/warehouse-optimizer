@@ -297,16 +297,32 @@ def run_forecasting(
     test_months: int = 3,
     horizon: int = 3,
     enabled_models: List[str] = None,
-    seasonal_indices: List[float] = None
+    seasonal_indices: List[float] = None,
+    seasonal_models: List[str] = None,
+    test_month_indices: List[int] = None,
+    production_month_indices: List[int] = None,
 ) -> Tuple[str, Dict[str, Dict]]:
     """
     Run all enabled models and select the best one.
-    
+
+    Seasonality handling (group-level, applied externally — never inside the
+    models): for models flagged in `seasonal_models` AND when a valid 12-element
+    `seasonal_indices` vector is supplied, the seasonal shape is layered on the
+    model's level forecast:
+      * BEFORE the WAPE backtest, using the calendar indices of the test months
+        (`test_month_indices`) so the accuracy score reflects the seasonal form;
+      * on the production forecast, using the calendar indices of the months
+        AFTER the chosen period (`production_month_indices`, i.e. date_to + 1..3).
+    The two applications hit DIFFERENT calendar months, so the seasonal shape
+    is never applied twice to the same forecast value.
+
     Args:
-        seasonal_indices: Optional 12 seasonal factors from product group (for Holt-Winters)
-    
-    Returns:
-        Tuple of (best_model_name, results_dict)
+        seasonal_indices: Optional 12 seasonal factors (Jan..Dec) from the product group.
+        seasonal_models: Subset of enabled_models that opt into seasonal handling.
+                         Defaults to the `forecast_models_seasonal` SystemSetting.
+        test_month_indices: Calendar month indices (0-11) of the test (hold-out) months.
+        production_month_indices: Calendar month indices (0-11) of the forecast months
+                                 (the first `horizon` months after the chosen period).
     """
     if enabled_models is None:
         # Read from settings, fallback to all models
@@ -316,32 +332,67 @@ def run_forecasting(
             enabled_models = setting.value
         except Exception:
             enabled_models = ['simple_average', 'moving_average', 'ses', 'holt', 'holt_winters', 'croston', 'sba', 'tsb']
-    
+    if seasonal_models is None:
+        # Which models opt into group-seasonal handling (per-setting, per-model).
+        try:
+            from apps.core.models import SystemSetting
+            setting = SystemSetting.objects.get(key='forecast_models_seasonal', scope='global')
+            seasonal_models = setting.value or []
+        except Exception:
+            seasonal_models = []
+
+    # Seasonality is applied EXTERNALLY (group-level), never inside the models:
+    # Holt-Winters therefore runs as a plain Holt-Linear trend model. We layer
+    # the group seasonal shape on the level forecast for opted-in models only,
+    # using the calendar indices of the test months (for WAPE) and the months
+    # after the chosen period (for production). The two hit different months,
+    # so the shape is never doubled.
+    use_seasonal = (
+        seasonal_indices is not None
+        and len(seasonal_indices) >= 12
+        and production_month_indices is not None
+    )
+
     results = {}
-    
+
     for model_name in enabled_models:
         if model_name not in MODEL_REGISTRY:
             continue
-        
+
         try:
             model_class = MODEL_REGISTRY[model_name]
-            # NOTE: Holt-Winters intentionally does NOT receive external seasonal
-            # indices here. With group-seasonality handled as a post-multiplier on
-            # the winning forecast (see the caller), feeding indices into Holt-Winters
-            # too would apply the group seasonality twice. Holt-Winters therefore
-            # runs as a plain Holt-Linear trend model; the group seasonal shape is
-            # layered on afterwards for models flagged in `seasonal_models`.
             model = model_class(history, config)
-            
+
             forecast = model.forecast(horizon)
-            wape = model.backtest(test_months, _cached_forecast=forecast)
-            
+
+            # Apply group seasonality to this model's level forecast if opted in.
+            if use_seasonal and model_name in seasonal_models:
+                # Test-window forecast: seasonal shape of the hold-out months,
+                # so the WAPE reflects seasonal accuracy.
+                test_idx = (test_month_indices or list(range(test_months)))[:test_months]
+                seasonal_test = [
+                    forecast[i] * float(seasonal_indices[test_idx[i % len(test_idx)]])
+                    for i in range(test_months)
+                ]
+                # Production forecast: seasonal shape of the months after the period.
+                prod_idx = (production_month_indices or list(range(horizon)))[:horizon]
+                seasonal_forecast = [
+                    forecast[i] * float(seasonal_indices[prod_idx[i % len(prod_idx)]])
+                    for i in range(horizon)
+                ]
+                # backtest aligns _cached_forecast[:test_months] to the test window
+                wape = model.backtest(test_months, _cached_forecast=seasonal_test)
+                final_forecast = seasonal_forecast
+            else:
+                wape = model.backtest(test_months, _cached_forecast=forecast)
+                final_forecast = forecast
+
             # A model is invalid if it flagged itself, produced non-finite values,
             # or has no usable WAPE. Invalid models are excluded from ranking —
             # they are NEVER silently substituted by another model.
             is_valid = getattr(model, 'valid', True)
             if (not is_valid
-                    or any(not np.isfinite(v) for v in forecast)
+                    or any(not np.isfinite(v) for v in final_forecast)
                     or wape == float('inf')):
                 results[model_name] = {
                     'forecast': [0] * horizon,
@@ -351,7 +402,7 @@ def run_forecasting(
                 }
             else:
                 results[model_name] = {
-                    'forecast': forecast,
+                    'forecast': final_forecast,
                     'wape': wape,
                     'model_name': model_name,
                     'valid': True,

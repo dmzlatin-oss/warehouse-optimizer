@@ -105,7 +105,7 @@ def task_detail_api(request, pk):
             Q(sku__article__icontains=search) |
             Q(sku__exchange_code__icontains=search) |
             Q(sku__series__icontains=search) |
-            Q(sku__colour__icontains=search)
+            Q(sku__collection__icontains=search)
         )
     if filter_selected == 'yes':
         items = items.filter(result_item__selected=True)
@@ -130,8 +130,11 @@ def task_detail_api(request, pk):
     for param, field in [
         ('f_article', 'sku__article'), ('f_series', 'sku__series'),
         ('f_collection', 'sku__collection'),
+        ('f_collection_year', 'sku__collection_year'),
         ('f_size', 'sku__size'), ('f_colour', 'sku__colour'),
         ('f_surface', 'sku__surface_type'), ('f_segment', 'sku__price_segment'),
+        ('f_package_type', 'sku__package_type'),
+        ('f_unit_of_measure_ax', 'sku__unit_of_measure_ax'),
         ('f_bl', 'sku__business_line__name'), ('f_pg', 'sku__product_group__name'),
     ]:
         val = request.GET.get(param, '').strip()
@@ -172,6 +175,11 @@ def task_detail_api(request, pk):
             'allowed_shipment_in_boxes': s.allowed_shipment_in_boxes,
             'standard_package_size': float(s.standard_package_size or 0),
             'box_package_size': float(s.box_package_size or 0),
+            'collection_year': s.collection_year,
+            'discontinued': bool(s.discontinued),
+            'made_to_order': bool(s.made_to_order),
+            'package_type': s.package_type or '',
+            'unit_of_measure_ax': s.unit_of_measure_ax or '',
             'abc_div': abc_div_map.get(sid, '-'),
             'abc_comp': abc_comp_map.get(sid, '-'),
             'orders': order_counts.get(sid, 0),
@@ -198,6 +206,16 @@ def task_detail_api(request, pk):
         rows = [r for r in rows if r['flagship']]
     elif f_flagship == 'no':
         rows = [r for r in rows if not r['flagship']]
+    f_discontinued = request.GET.get('f_discontinued', '').strip()
+    if f_discontinued == 'yes':
+        rows = [r for r in rows if r['discontinued']]
+    elif f_discontinued == 'no':
+        rows = [r for r in rows if not r['discontinued']]
+    f_made_to_order = request.GET.get('f_made_to_order', '').strip()
+    if f_made_to_order == 'yes':
+        rows = [r for r in rows if r['made_to_order']]
+    elif f_made_to_order == 'no':
+        rows = [r for r in rows if not r['made_to_order']]
     f_collection = request.GET.get('f_collection', '').strip()
     if f_collection:
         rows = [r for r in rows if (r['collection'] or '') == f_collection]
@@ -212,6 +230,11 @@ def task_detail_api(request, pk):
         'colour': lambda r: r['colour'], 'surface': lambda r: r['surface'],
         'segment': lambda r: r['segment'], 'is_new': lambda r: r['is_new'],
         'flagship': lambda r: r['flagship'], 'collection': lambda r: r['collection'] or '',
+        'collection_year': lambda r: r['collection_year'] or 0,
+        'discontinued': lambda r: r['discontinued'],
+        'made_to_order': lambda r: r['made_to_order'],
+        'package_type': lambda r: r['package_type'] or '',
+        'unit_of_measure_ax': lambda r: r['unit_of_measure_ax'] or '',
         'abc_div': lambda r: r['abc_div'], 'abc_comp': lambda r: r['abc_comp'],
         'orders': lambda r: r['orders'], 'clients': lambda r: r['clients'],
         'selected': lambda r: r['selected'],
@@ -301,6 +324,9 @@ def task_filter_options_api(request, pk):
     surface_set = set()
     colour_set = set()
     collection_set = set()
+    collection_year_set = set()
+    package_type_set = set()
+    unit_of_measure_ax_set = set()
 
     for item in items:
         s = item.sku
@@ -316,6 +342,12 @@ def task_filter_options_api(request, pk):
             colour_set.add(s.colour)
         if s.collection:
             collection_set.add(s.collection)
+        if s.collection_year:
+            collection_year_set.add(s.collection_year)
+        if s.package_type:
+            package_type_set.add(s.package_type)
+        if s.unit_of_measure_ax:
+            unit_of_measure_ax_set.add(s.unit_of_measure_ax)
 
     return JsonResponse({
         'bl': sorted(bl_set),
@@ -324,6 +356,9 @@ def task_filter_options_api(request, pk):
         'surface': sorted(surface_set),
         'colour': sorted(colour_set),
         'collection': sorted(collection_set),
+        'collection_year': sorted(collection_year_set),
+        'package_type': sorted(package_type_set),
+        'unit_of_measure_ax': sorted(unit_of_measure_ax_set),
     })
 
 

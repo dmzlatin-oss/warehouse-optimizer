@@ -12,6 +12,9 @@
 th.col-draggable { cursor: grab; }
 th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
 th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
+/* Let filter selects flow in the same flex line as the search box instead of
+   wrapping the whole filter block onto its own row. */
+#dynamic-filters { display: contents; }
 </style>
 {% endblock %}
 
@@ -175,6 +178,18 @@ const ALL_COLUMNS = [
     { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
     { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
     { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
+    { key: 'collection', label: 'Коллекция', sort: 'collection', default: false },
+    { key: 'collection_year', label: 'Год коллекции', sort: 'collection_year', default: false },
+    { key: 'is_active', label: 'Активный', sort: 'is_active', default: false, bool: true },
+    { key: 'discontinued', label: 'Снят с пр-ва', sort: 'discontinued', default: false, bool: true },
+    { key: 'made_to_order', label: 'Под заказ', sort: 'made_to_order', default: false, bool: true },
+    { key: 'package_type', label: 'Тип упаковки', sort: 'package_type', default: false },
+    { key: 'unit_of_measure_ax', label: 'Ед.изм АХ', sort: 'unit_of_measure_ax', default: false },
+    { key: 'demand_value', label: 'Значение спроса', sort: 'demand_value', default: false },
+    { key: 'demand_share', label: 'Доля спроса %', sort: 'demand_share', default: false },
+    { key: 'user_safety_stock', label: 'SS (ручной)', sort: 'user_safety_stock', default: false },
+    { key: 'user_reorder_point', label: 'ROP (ручной)', sort: 'user_reorder_point', default: false },
+    { key: 'user_max_stock', label: 'Макс (ручной)', sort: 'user_max_stock', default: false },
 ];
 
 const ALL_FILTERS = [
@@ -202,6 +217,17 @@ const ALL_FILTERS = [
     { key: 'f_active', label: 'Акт. ассортимент', type: 'select', options: ['Да','Нет'] },
     { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
     { key: 'f_collection', label: 'Коллекция', type: 'select', options: [] },
+    { key: 'f_collection_year', label: 'Год коллекции', type: 'select', options: [] },
+    { key: 'f_package_type', label: 'Тип упаковки', type: 'select', options: [] },
+    { key: 'f_unit_of_measure_ax', label: 'Ед.изм АХ', type: 'select', options: [] },
+    { key: 'f_is_active', label: 'Активный (СКЮ)', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_discontinued', label: 'Снят с пр-ва', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_made_to_order', label: 'Под заказ', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_demand_value', label: 'Значение спроса', type: 'number', minKey: 'f_demand_value_min', maxKey: 'f_demand_value_max' },
+    { key: 'f_demand_share', label: 'Доля спроса %', type: 'number', minKey: 'f_demand_share_min', maxKey: 'f_demand_share_max' },
+    { key: 'f_user_safety_stock', label: 'SS (ручной)', type: 'number', minKey: 'f_user_safety_stock_min', maxKey: 'f_user_safety_stock_max' },
+    { key: 'f_user_reorder_point', label: 'ROP (ручной)', type: 'number', minKey: 'f_user_reorder_point_min', maxKey: 'f_user_reorder_point_max' },
+    { key: 'f_user_max_stock', label: 'Макс (ручной)', type: 'number', minKey: 'f_user_max_stock_min', maxKey: 'f_user_max_stock_max' },
     { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
 ];
 
@@ -210,7 +236,7 @@ function defaultState() {
     columnOrder = ALL_COLUMNS.map(c => c.key);
     visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
     columnWidths = {};
-    activeFilters = ['f_bl', 'f_pg', 'f_abc'];
+    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_collection'];
     filterValues = {};
 }
 defaultState();
@@ -399,6 +425,8 @@ function loadSettings() {
                 if (Array.isArray(s.visible_columns) && s.visible_columns.length) visibleCols = s.visible_columns;
                 if (s.column_widths && typeof s.column_widths === 'object') columnWidths = s.column_widths;
                 if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
+                // Ensure the collection filter is always available (per request)
+                if (!activeFilters.includes('f_collection')) activeFilters.push('f_collection');
                 if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
                 if (Array.isArray(s.model_mape_columns) && s.model_mape_columns.length) mmVisibleCols = s.model_mape_columns;
                 else mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
@@ -416,6 +444,8 @@ function loadLocalFallback() {
         const vc = JSON.parse(localStorage.getItem('standards_cols') || 'null'); if (vc) visibleCols = vc;
         const wd = JSON.parse(localStorage.getItem('standards_widths') || 'null'); if (wd) columnWidths = wd;
         const af = JSON.parse(localStorage.getItem('standards_filters') || 'null'); if (af) activeFilters = af;
+        // Ensure the collection filter is always available (per request)
+        if (!activeFilters.includes('f_collection')) activeFilters.push('f_collection');
         const moc = JSON.parse(localStorage.getItem('models_order') || 'null'); if (moc) mmColOrder = moc;
         const mwd = JSON.parse(localStorage.getItem('models_widths') || 'null'); if (mwd) mmColWidths = mwd;
         if (!mmVisibleCols || !mmVisibleCols.length) mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
@@ -565,7 +595,7 @@ function renderRow(r) {
                  c.key === 'discontinued' || c.key === 'made_to_order' || c.key === 'is_active' ||
                  c.key === 'selected' || c.key === 'manually_corrected' || c.key === 'auto_selected') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${chk(v)}</td>`;
         else if (c.key === 'name') { const t = (v || '-'); html += `<td class="px-2 py-1 max-w-[150px] truncate" title="${t}" ${tdAttr}>${t.length > 30 ? t.substring(0, 30) + '...' : t}</td>`; }
-        else if (['adi','cv2','mape','f1','f2','f3','rop','safety_stock','max_stock','revenue','sales_qty'].includes(c.key)) html += `<td class="px-2 py-1 text-right whitespace-nowrap" ${tdAttr}>${v !== undefined && v !== null ? v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : '-'}</td>`;
+        else if (['adi','cv2','mape','f1','f2','f3','rop','safety_stock','max_stock','revenue','sales_qty','demand_value','demand_share','user_safety_stock','user_reorder_point','user_max_stock','collection_year'].includes(c.key)) html += `<td class="px-2 py-1 text-right whitespace-nowrap" ${tdAttr}>${v !== undefined && v !== null ? (c.key==='collection_year'? v : v.toLocaleString('ru-RU', { maximumFractionDigits: 2 })) : '-'}</td>`;
         else html += `<td class="px-2 py-1 whitespace-nowrap" ${tdAttr}>${v || '-'}</td>`;
     });
     html += '</tr>';
