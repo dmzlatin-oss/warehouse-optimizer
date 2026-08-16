@@ -948,6 +948,7 @@ def _calculate_all_standards(task, recalculate=False):
     # (AssortmentResultItem). If a result item is missing (e.g. stale task),
     # create one from the computed selection so the FK is never dangling.
     ari_by_sku = {it.sku_id: it for it in AssortmentResultItem.objects.filter(task=task)}
+    to_update = []
     for std in AssortmentStandard.objects.filter(task=task):
         ari = ari_by_sku.get(std.sku_id)
         if ari is None:
@@ -960,7 +961,10 @@ def _calculate_all_standards(task, recalculate=False):
             ari_by_sku[std.sku_id] = ari
         if std.result_item_id != ari.id:
             std.result_item = ari
-            std.save(update_fields=['result_item'])
+            to_update.append(std)
+    # One bulk UPDATE instead of one SAVE per row (was 3716 individual UPDATEs).
+    if to_update:
+        AssortmentStandard.objects.bulk_update(to_update, ['result_item'])
 
     # Per-SKU MAPE matrix: replace old rows for this task, then bulk insert.
     with transaction.atomic():

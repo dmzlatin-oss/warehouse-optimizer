@@ -428,10 +428,9 @@ def run_forecasting(
         if all(v >= 0 for v in forecast):
             return model_name, results
     
-    # All valid forecasts were negative — take best WAPE anyway (still valid choice)
+    # All valid forecasts were negative -- take best WAPE anyway (still valid choice)
     best_name, best_result = sorted_models[0]
     return best_name, results
-
 
 def compute_group_seasonal(rows, window_months=None):
     """
