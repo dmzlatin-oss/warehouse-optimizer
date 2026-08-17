@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Округление по единицам хранения — Настройки{% endblock %}
+
+{% block content %}
+<div class="p-6">
+    <div class="flex items-center gap-3 mb-6">
+        <a href="{% url 'core:settings_list' %}" class="text-blue-600 hover:text-blue-800">
+            <i class="fas fa-arrow-left"></i>
+        </a>
+        <h1 class="text-2xl font-bold">Округление запасов по единицам хранения</h1>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6 max-w-2xl">
+        <p class="text-sm text-gray-600 mb-4">
+            Для отмеченных единиц хранения страховой запас и точка заказа округляются
+            до целых значений, а максимальный запас — кратно коробке (если товар
+            отгружается в коробках, иначе тоже до целого). Для неотмеченных единиц
+            (например, м²) округление не применяется.
+        </p>
+        <p class="text-xs text-gray-500 mb-4">
+            Список автоматически пополняется при каждой загрузке номенклатуры.
+            Новые единицы добавляются без галки; старые настройки не теряются.
+        </p>
+
+        <form method="post" class="space-y-2">
+            {% csrf_token %}
+
+            <div class="border rounded divide-y">
+                {% for u in units %}
+                <label class="flex items-center gap-3 px-3 py-2 hover:bg-gray-50">
+                    <input type="checkbox" name="units" value="{{ u.unit }}"
+                           {% if u.round %}checked{% endif %} class="h-4 w-4">
+                    <span class="font-mono text-sm">{{ u.unit }}</span>
+                </label>
+                {% empty %}
+                <div class="px-3 py-2 text-sm text-gray-500">
+                    Единицы хранения ещё не загружены. Загрузите номенклатурный справочник.
+                </div>
+                {% endfor %}
+            </div>
+
+            <button type="submit" class="mt-4 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                <i class="fas fa-save mr-1"></i> Сохранить
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}

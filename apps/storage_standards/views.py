@@ -544,6 +544,16 @@ def _calculate_all_standards(task, recalculate=False):
     if isinstance(seasonal_models, str):
         seasonal_models = [m.strip() for m in seasonal_models.split(',') if m.strip()]
 
+    # Units of measure for which stocks must be rounded (safety_stock & rop to
+    # whole units, max_stock multiple of the box). Loaded once per calculation.
+    try:
+        from apps.nomenclature.models import UnitRoundingSetting
+        units_to_round = set(
+            UnitRoundingSetting.objects.filter(round=True).values_list('unit', flat=True)
+        )
+    except Exception:
+        units_to_round = set()
+
     all_skus = list(SKU.objects.filter(
         id__in=selected_skus, is_active=True, discontinued=False
     ).select_related('business_line', 'product_group'))
@@ -908,6 +918,20 @@ def _calculate_all_standards(task, recalculate=False):
                 if forecast_for_coverage == 0 and avg_daily_forecast > 0:
                     forecast_for_coverage = pkg_size
             max_stock = safety_stock + forecast_for_coverage
+
+            # Per-unit rounding (whole units / box multiple) for chosen units.
+            if sku.unit_of_measure in units_to_round:
+                import math
+                # safety_stock & rop -> ceiling to a whole unit
+                safety_stock = math.ceil(safety_stock) if safety_stock > 0 else 0
+                rop = math.ceil(rop) if rop > 0 else 0
+                # max_stock -> multiple of the box when the box is a whole number
+                # of these units; otherwise also a whole unit
+                box = float(sku.box_package_size or 0)
+                if box > 0 and float(box).is_integer():
+                    max_stock = math.ceil(max_stock / box) * box if max_stock > 0 else 0
+                else:
+                    max_stock = math.ceil(max_stock) if max_stock > 0 else 0
 
         batch.append(AssortmentStandard(
             task=task, sku=sku,

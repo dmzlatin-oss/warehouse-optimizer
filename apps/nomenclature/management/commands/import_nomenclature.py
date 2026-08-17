@@ -138,6 +138,27 @@ class Command(BaseCommand):
             update_fields = list(fields.keys())
             SKU.objects.bulk_update(to_update, update_fields, batch_size=5000)
 
+        # Sync unit-of-measure rounding settings: ensure every unit seen in the
+        # freshly loaded nomenclature has a UnitRoundingSetting row (default
+        # round=False). Existing rows (with their chosen checkbox) are kept, so
+        # old preferences are never lost and new units start unchecked.
+        from apps.nomenclature.models import UnitRoundingSetting
+        seen_units = set(
+            SKU.objects.values_list('unit_of_measure', flat=True).distinct()
+        )
+        seen_units.discard('')
+        seen_units.discard(None)
+        existing_units = set(
+            UnitRoundingSetting.objects.values_list('unit', flat=True)
+        )
+        new_units = [u for u in seen_units if u not in existing_units]
+        if new_units:
+            UnitRoundingSetting.objects.bulk_create(
+                [UnitRoundingSetting(unit=u) for u in new_units],
+                batch_size=5000,
+                ignore_conflicts=True,
+            )
+
         total = SKU.objects.count()
         self.stdout.write(self.style.SUCCESS(
             f'Done! Created {created}, updated {updated}, '

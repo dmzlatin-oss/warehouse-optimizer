@@ -88,3 +88,30 @@ class SKU(TimestampedModel):
 
     def __str__(self):
         return f"{self.exchange_code} - {self.name}"
+
+
+class UnitRoundingSetting(TimestampedModel):
+    """Per storage-unit rounding preference.
+
+    When `round=True`, the safety stock, reorder point and max stock for ANY
+    SKU whose `unit_of_measure` matches `unit` are rounded:
+      - safety_stock & reorder_point -> ceiling to a whole unit;
+      - max_stock -> multiple of the box (box_package_size), else whole unit.
+    Units auto-added on every nomenclature reload (default round=False) so a
+    newly-appeared unit never loses old settings and starts unchecked.
+    """
+
+    unit = models.CharField(
+        max_length=50, unique=True, verbose_name='Единица хранения'
+    )
+    round = models.BooleanField(
+        default=False, verbose_name='Округлять запасы до целых/кратно коробке'
+    )
+
+    class Meta:
+        verbose_name = 'Округление по единице хранения'
+        verbose_name_plural = 'Округление по единицам хранения'
+        ordering = ['unit']
+
+    def __str__(self):
+        return f"{self.unit} ({'округлять' if self.round else 'не округлять'})"

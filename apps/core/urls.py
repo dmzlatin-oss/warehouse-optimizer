@@ -14,4 +14,5 @@ urlpatterns = [
     path('stock/refresh/', views.stock_refresh, name='stock_refresh'),
     path('sales/refresh/', views.sales_refresh, name='sales_refresh'),
     path('notifications/', views.notification_settings, name='notification_settings'),
+    path('unit-rounding/', views.unit_rounding_settings, name='unit_rounding_settings'),
 ]

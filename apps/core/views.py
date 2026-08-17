@@ -488,3 +488,22 @@ def notification_settings(request):
     from apps.notifications.models import NotificationTemplate
     templates = NotificationTemplate.objects.all()
     return render(request, 'settings/notification_settings.html', {'templates': templates})
+
+
+@login_required
+@staff_required
+def unit_rounding_settings(request):
+    """Per storage-unit rounding preferences (whole units / box multiple)."""
+    from apps.nomenclature.models import UnitRoundingSetting
+
+    if request.method == 'POST':
+        checked = set(request.POST.getlist('units'))
+        # Update all existing rows (keep rows even if unchecked -> old pref kept)
+        for row in UnitRoundingSetting.objects.all():
+            row.round = row.unit in checked
+            row.save(update_fields=['round'])
+        messages.success(request, 'Настройки округления по единицам хранения сохранены')
+        return redirect('core:unit_rounding_settings')
+
+    units = UnitRoundingSetting.objects.all().order_by('unit')
+    return render(request, 'settings/unit_rounding_settings.html', {'units': units})
