@@ -429,7 +429,18 @@ def standards_model_comparison(request, task_id):
 
 
 def _calculate_all_standards(task, recalculate=False):
-    """Calculate standards for ALL SKUs in the assortment."""
+    """Calculate storage standards (safety stock, ROP, max) for ALL SKUs in the assortment.
+
+    Pipeline (per SKU):
+      1. Aggregate sales into months, clean outliers (smoothing_percentile).
+      2. Build forecast with 8 models (run_forecasting); pick best by WAPE (backtest 3 last months).
+      3. Apply GROUP seasonal multiplier (compute_group_seasonal) to the chosen model's forecast.
+      4. Estimate average daily demand -> coverage.
+      5. Safety stock: parametric (service_level, lead_time) or empirical (safety_stock_percentile).
+      6. ROP = safety_stock + avg_daily_forecast * lead_time_days.
+      7. Max stock = safety_stock + forecast_for_coverage (rounded to pallet / per-unit rounding).
+      New products are calculated exactly like any other SKU (history sliced at first stock date).
+    """
     from apps.nomenclature.models import SKU
     from apps.sales.models import SalesHistory
     from apps.stock.models import StockLevel

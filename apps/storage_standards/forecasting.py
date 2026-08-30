@@ -375,6 +375,10 @@ def run_forecasting(
                     for i in range(test_months)
                 ]
                 # Production forecast: seasonal shape of the months after the period.
+                # NOTE: seasonality is applied HERE as an external multiplier on the
+                # model's forecast (NOT inside statsmodels). Holt-Winters is Holt-Linear
+                # (seasonal=None) on purpose -> the group seasonal vector is the single
+                # source of seasonality, avoiding double-seasonality.
                 prod_idx = (production_month_indices or list(range(horizon)))[:horizon]
                 seasonal_forecast = [
                     forecast[i] * float(seasonal_indices[prod_idx[i % len(prod_idx)]])
