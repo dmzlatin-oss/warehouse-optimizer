@@ -1,33 +1,35 @@
 @echo off
-chcp 65001 >nul
+setlocal
 REM ============================================================
-REM  Запуск dev-сервера Warehouse Optimizer (Django)
-REM  Двойной клик по этому файлу поднимает сервер на :8006
-REM  НЕ закрывайте окно, пока нужен сервер.
-REM  Чтобы остановить: Ctrl+C в этом окне.
+REM  Warehouse Optimizer - dev server launcher
+REM  Double-click to start the server on http://127.0.0.1:8006
 REM ============================================================
 
-setlocal
-REM Папка проекта (рядом с этим .bat)
 set "PROJECT_DIR=%~dp0"
 
-REM Сброс PYTHONPATH — иначе подхватится системный numpy (несовместим с venv)
+REM Drop PYTHONPATH (system numpy is incompatible with venv)
 set "PYTHONPATH="
 
-REM Временные папки (чтобы Django/статика не ругались)
+REM Temp folders for Django/static
 set "TMP=C:\tmp"
 set "TEMP=C:\tmp"
 if not exist "C:\tmp" mkdir "C:\tmp"
 
-REM Переход в папку проекта
 cd /d "%PROJECT_DIR%"
 
-REM Запуск через venv (НЕ просто python — он WindowsApp-stub и падает)
-echo Запуск сервера на http://127.0.0.1:8006 ...
-"./venv/Scripts/python.exe" manage.py runserver 127.0.0.1:8006 --settings=config.settings.development
+if not exist "venv\Scripts\python.exe" (
+    echo [ERROR] venv not found. Run: python -m venv venv
+    pause >nul
+    exit /b 1
+)
 
-REM Если сервер упал — окно не закроется, увидите ошибку
+echo Starting server on http://127.0.0.1:8006 ...
+echo Do NOT close this window while you need the server.
+echo Press Ctrl+C to stop.
 echo.
-echo Сервер остановлен. Нажмите любую клавишу для выхода.
+"venv\Scripts\python.exe" manage.py runserver 127.0.0.1:8006 --settings=config.settings.development
+
+echo.
+echo Server stopped. Press any key to close this window.
 pause >nul
 endlocal
