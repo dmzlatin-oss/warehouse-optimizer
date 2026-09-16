@@ -173,3 +173,4 @@ whitenoise==6.12.0
 yarl==1.22.0
 youtube-transcript-api==1.2.4
 zopfli==0.4.3
+waitress==3.0.2

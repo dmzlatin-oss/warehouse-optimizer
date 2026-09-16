@@ -1,6 +1,6 @@
-# Инструкция по деплою Warehouse Optimizer на VPS
+# Инструкция по деплою Warehouse Optimizer на Windows Server
 
-> **Важно:** проект работает на **SQLite** (файл БД), **whitenoise** (статика), **gunicorn** (WSGI).
+> **Важно:** проект работает на **SQLite** (файл БД), **whitenoise** (статика), **waitress** (WSGI-сервер).
 > **Redis и PostgreSQL НЕ нужны** — Celery работает в синхронном режиме.
 
 ---
@@ -9,63 +9,73 @@
 
 | Параметр | Минимум |
 |---|---|
-| ОС | Ubuntu 20.04+ / Debian 11+ |
-| RAM | 2 ГБ |
-| Диск | 10 ГБ (под БД + статика + логи) |
-| Python | 3.11 |
-| Доступ | SSH (root или sudo-пользователь) |
+| ОС | Windows Server 2019+ / Windows 10/11 |
+| RAM | 4 ГБ |
+| Диск | 20 ГБ (под БД + статика + логи + бэкапы) |
+| Python | 3.11.x |
+| Доступ | Администратор сервера |
 
 ---
 
-## 2. Подготовка сервера
+## 2. Установка компонентов
 
-```bash
-# Обновление системы
-sudo apt update && sudo apt upgrade -y
+### 2.1. Установка Python 3.11
 
-# Установка Python 3.11 и зависимостей
-sudo apt install -y python3.11 python3.11-venv python3.11-dev
-sudo apt install -y git curl build-essential libpq-dev
-
-# Проверка версии
-python3.11 --version  # должно быть 3.11.x
+1. Скачайте Python 3.11 с [python.org](https://www.python.org/downloads/release/python-3119/)
+2. При установке **обязательно** поставьте галочку **"Add Python to PATH"**
+3. Проверка (PowerShell или CMD):
+```powershell
+python --version
+# Python 3.11.x
 ```
+
+### 2.2. Установка Git
+
+1. Скачайте с [git-scm.com](https://git-scm.com/download/win)
+2. Установите с настройками по умолчанию
+
+### 2.3. (Опционально) Установка NSSM для автозапуска
+
+1. Скачайте NSSM с [nssm.cc](https://nssm.cc/download)
+2. Распакуйте и добавьте путь в `PATH` (например, `C:\Program Files\nssm\`)
 
 ---
 
 ## 3. Клонирование проекта
 
-```bash
+```powershell
 # Создаём директорию проекта
-sudo mkdir -p /opt/warehouse-optimizer
-sudo chown $USER:$USER /opt/warehouse-optimizer
+mkdir C:\warehouse-optimizer
+cd C:\warehouse-optimizer
 
 # Клонируем репозиторий
-cd /opt/warehouse-optimizer
 git clone https://github.com/dmzlatin-oss/warehouse-optimizer.git .
 ```
 
-> **Примечание:** если репозиторий приватный, GitHub запросит логин/пароль.
-> Или используйте токен: `git clone https://<TOKEN>@github.com/dmzlatin-oss/warehouse-optimizer.git .`
+> **Примечание:** если репозиторий приватный, используйте токен:
+> `git clone https://<TOKEN>@github.com/dmzlatin-oss/warehouse-optimizer.git .`
 
 ---
 
 ## 4. Виртуальное окружение и зависимости
 
-```bash
-cd /opt/warehouse-optimizer
+```powershell
+cd C:\warehouse-optimizer
 
 # Создаём venv
-python3.11 -m venv venv
+python -m venv venv
 
 # Активируем
-source venv/bin/activate
+.\venv\Scripts\Activate.ps1
+
+# Если ошибка политики выполнения, выполните от администратора:
+# Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 
 # Устанавливаем зависимости
 pip install --upgrade pip
 pip install -r requirements.txt
 
-# Проверка (не должно быть ошибок)
+# Проверка
 python manage.py check --settings=config.settings.production
 ```
 
@@ -75,42 +85,36 @@ python manage.py check --settings=config.settings.production
 
 Создайте файл `.env` в корне проекта:
 
-```bash
-cd /opt/warehouse-optimizer
-nano .env
+```powershell
+notepad .env
 ```
 
 Содержимое `.env`:
 
 ```ini
-# Обязательно: сгенерируйте случайный ключ (50+ символов)
-# Можно сгенерировать: python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
-DJANGO_SECRET_KEY=ваш_случайный_ключ_здесь
-
-# Режим: production
+DJANGO_SECRET_KEY=сгенерируйте_случайный_ключ
 DJANGO_SETTINGS_MODULE=config.settings.production
-
-# Разрешённые домены (через запятую, без пробелов)
-ALLOWED_HOSTS=ваш_домен.ru,IP_адрес_сервера
-
-# Часовой пояс
+ALLOWED_HOSTS=localhost,127.0.0.1,IP_СЕРВЕРА
 TIME_ZONE=Europe/Moscow
 ```
 
-> **Важно:** никогда не коммитьте `.env` в git! Он уже в `.gitignore`.
+> **Генерация ключа** (PowerShell):
+> ```powershell
+> python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+> ```
 
 ---
 
 ## 6. Миграции и статика
 
-```bash
-cd /opt/warehouse-optimizer
-source venv/bin/activate
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
 
-# Применяем миграции (создаёт файл db.sqlite3)
+# Создаём файл БД
 python manage.py migrate --settings=config.settings.production
 
-# Собираем статику (CSS, JS, картинки)
+# Собираем статику
 python manage.py collectstatic --noinput --settings=config.settings.production
 ```
 
@@ -118,225 +122,182 @@ python manage.py collectstatic --noinput --settings=config.settings.production
 
 ## 7. Создание суперпользователя
 
-```bash
-cd /opt/warehouse-optimizer
-source venv/bin/activate
-
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
 python manage.py createsuperuser --settings=config.settings.production
-# Следуйте промптам (email, пароль)
 ```
 
 ---
 
-## 8. Загрузка данных (импорт)
+## 8. Загрузка данных
 
-> **Порядок команд важен!** Сначала справочники, потом транзакции.
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
 
-```bash
-cd /opt/warehouse-optimizer
-source venv/bin/activate
-
-# 1. Склады
+# Справочники
 python manage.py import_warehouses --settings=config.settings.production
-
-# 2. Номенклатура (SKU)
 python manage.py import_nomenclature --settings=config.settings.production
 
-# 3. Продажи (история)
+# Транзакции
 python manage.py import_sales --settings=config.settings.production
-
-# 4. Остатки
 python manage.py import_stock --settings=config.settings.production
 
-# 5. (Опционально) Заполнение пропусков в остатках
+# (Опционально) Заполнение пропусков
 python manage.py fill_stock_gaps --settings=config.settings.production
 ```
 
-> **Примечание:** команды импорта ожидают файлы в определённых папках.
-> Уточните у разработчика формат и расположение файлов для импорта.
-
 ---
 
-## 9. Запуск через Gunicorn (production WSGI)
+## 9. Запуск через Waitress (production WSGI)
 
-### Проверка запуска вручную
+### Проверка вручную
 
-```bash
-cd /opt/warehouse-optimizer
-source venv/bin/activate
+Создайте файл `run_server.py`:
 
-gunicorn config.wsgi:application \
-  --bind 127.0.0.1:8006 \
-  --workers 2 \
-  --timeout 120 \
-  --access-logfile /opt/warehouse-optimizer/logs/access.log \
-  --error-logfile /opt/warehouse-optimizer/logs/error.log
+```python
+from waitress import serve
+from config.wsgi import application
+
+if __name__ == '__main__':
+    serve(application, host='0.0.0.0', port=8006, threads=4)
 ```
 
-Откройте `http://IP_сервера:8006/` — должно работать.
+Запуск:
 
-Остановите (Ctrl+C) и настройте автозапуск через systemd.
-
-### Автозапуск через systemd
-
-Создайте файл сервиса:
-
-```bash
-sudo nano /etc/systemd/system/warehouse-optimizer.service
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
+python run_server.py
 ```
 
-Содержимое:
+Откройте `http://localhost:8006/` — должно работать.
 
-```ini
-[Unit]
-Description=Warehouse Optimizer Django App
-After=network.target
+### Автозапуск через Task Scheduler
 
-[Service]
-User=www-data
-Group=www-data
-WorkingDirectory=/opt/warehouse-optimizer
-Environment="PATH=/opt/warehouse-optimizer/venv/bin"
-Environment="DJANGO_SETTINGS_MODULE=config.settings.production"
-ExecStart=/opt/warehouse-optimizer/venv/bin/gunicorn config.wsgi:application \
-  --bind 127.0.0.1:8006 \
-  --workers 2 \
-  --timeout 120
-Restart=always
-RestartSec=5
+1. Создайте файл `start_server.bat`:
 
-[Install]
-WantedBy=multi-user.target
+```batch
+@echo off
+cd /d C:\warehouse-optimizer
+call venv\Scripts\activate
+python run_server.py
 ```
 
-Активируйте и запустите:
+2. Откройте **Task Scheduler** (`taskschd.msc`)
+3. **Create Task**:
+   - **General**:
+     - Name: `WarehouseOptimizer`
+     - Run whether user is logged on or not
+     - Run with highest privileges
+   - **Triggers**:
+     - At startup
+   - **Actions**:
+     - Start a program: `C:\warehouse-optimizer\start_server.bat`
+   - **Settings**:
+     - Allow task to be run on demand
+     - If task fails, restart every 1 minute
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable warehouse-optimizer
-sudo systemctl start warehouse-optimizer
+### (Альтернатива) Автозапуск через NSSM
 
-# Проверка статуса
-sudo systemctl status warehouse-optimizer
-
-# Логи
-sudo journalctl -u warehouse-optimizer -f
+```powershell
+nssm install WarehouseOptimizer
+# Path: C:\warehouse-optimizer\venv\Scripts\python.exe
+# Arguments: run_server.py
+# Startup directory: C:\warehouse-optimizer
 ```
 
 ---
 
-## 10. (Рекомендуется) Nginx как reverse proxy
+## 10. (Рекомендуется) IIS как reverse proxy
 
-Установите Nginx:
+Если нужен доступ через стандартный порт 80/443:
 
-```bash
-sudo apt install -y nginx
-```
+1. Установите роли IIS + **URL Rewrite** + **Application Request Routing**
+2. Создайте сайт, проксирующий на `http://127.0.0.1:8006/`
 
-Создайте конфигурацию:
-
-```bash
-sudo nano /etc/nginx/sites-available/warehouse-optimizer
-```
-
-Содержимое:
-
+Или используйте **Nginx for Windows**:
 ```nginx
 server {
     listen 80;
-    server_name ваш_домен.ru;
-
-    client_max_body_size 50M;
-
-    location /static/ {
-        alias /opt/warehouse-optimizer/staticfiles/;
-        expires 30d;
-    }
-
-    location /media/ {
-        alias /opt/warehouse-optimizer/media/;
-    }
+    server_name warehouse.local;
 
     location / {
         proxy_pass http://127.0.0.1:8006;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /static/ {
+        alias C:/warehouse-optimizer/staticfiles/;
     }
 }
 ```
 
-Активируйте:
-
-```bash
-sudo ln -s /etc/nginx/sites-available/warehouse-optimizer /etc/nginx/sites-enabled/
-sudo nginx -t  # проверка конфигурации
-sudo systemctl restart nginx
-```
-
-Откройте `http://ваш_домен.ru/` — приложение доступно.
-
 ---
 
-## 11. SSL (HTTPS) — опционально
+## 11. Обновление проекта
 
-```bash
-sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d ваш_домен.ru
-```
-
----
-
-## 12. Обновление проекта (при новых версиях)
-
-```bash
-cd /opt/warehouse-optimizer
-source venv/bin/activate
-
-# Получаем обновления
+```powershell
+cd C:\warehouse-optimizer
 git pull origin master
-
-# Обновляем зависимости (если изменились)
+.\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# Применяем миграции
 python manage.py migrate --settings=config.settings.production
-
-# Пересобираем статику
 python manage.py collectstatic --noinput --settings=config.settings.production
 
-# Перезапускаем сервис
-sudo systemctl restart warehouse-optimizer
+# Перезапуск сервера
+# Task Scheduler: перезапустите задачу
+# Или перезапустите start_server.bat
 ```
 
 ---
 
-## 13. Резервное копирование БД
+## 12. Резервное копирование БД
 
-```bash
-# Бэкап (добавьте в cron)
-cp /opt/warehouse-optimizer/db.sqlite3 /backup/db_$(date +%Y%m%d).sqlite3
+```powershell
+# Скрипт бэкапа (PowerShell)
+$date = Get-Date -Format "yyyyMMdd"
+$dest = "C:\Backups\db_$date.sqlite3"
+Copy-Item "C:\warehouse-optimizer\db.sqlite3" $dest
 
 # Восстановление
-cp /backup/db_20260903.sqlite3 /opt/warehouse-optimizer/db.sqlite3
-sudo systemctl restart warehouse-optimizer
+Copy-Item "C:\Backups\db_20260903.sqlite3" "C:\warehouse-optimizer\db.sqlite3"
 ```
+
+Добавьте в Task Scheduler для автоматического бэкапа.
 
 ---
 
-## 14. Устранение неполадок
+## 13. Устранение неполадок
 
 | Проблема | Решение |
 |---|---|
-| `ModuleNotFoundError` | Активируйте venv: `source venv/bin/activate` |
-| `Permission denied` | Проверьте права: `sudo chown -R www-data:www-data /opt/warehouse-optimizer` |
-| `Port already in use` | `sudo lsof -i :8006` → убейте процесс или смените порт |
-| Статика не грузится | Проверьте `collectstatic` и права на `staticfiles/` |
-| 500 ошибки | Смотрите логи: `sudo journalctl -u warehouse-optimizer -n 50` |
+| `python is not recognized` | Переустановите Python с галочкой "Add to PATH" |
+| `pip install` ошибки | `pip install --upgrade pip` |
+| `Permission denied` | Запускайте от администратора |
+| Порт занят | `netstat -ano \| findstr :8006` → убейте процесс |
+| Статика не грузится | Проверьте `collectstatic` |
+| 500 ошибки | Логи в консоли или в `C:\warehouse-optimizer\logs\` |
+
+---
+
+## 14. Структура папок после деплоя
+
+```
+C:\warehouse-optimizer\
+├── venv\                 # Виртуальное окружение
+├── db.sqlite3            # База данных
+├── staticfiles\          # Собранная статика
+├── media\                # Загруженные файлы
+├── logs\                 # Логи (если настроены)
+├── start_server.bat      # Скрипт запуска
+├── run_server.py         # Waitress WSGI
+├── .env                  # Переменные окружения
+└── ...
+```
 
 ---
 
 ## Контакты разработчика
 
-При проблемах с деплоем обращайтесь к разработчику проекта.
+При проблемах обращайтесь к разработчику проекта.
