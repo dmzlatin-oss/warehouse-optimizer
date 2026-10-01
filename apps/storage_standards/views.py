@@ -1464,13 +1464,15 @@ def standards_calculation_api(request, task_id):
 
     # Matrix counters over the current (filtered) selection:
     # auto_selected = in matrix by original/automatic calc; selected = in matrix after corrections.
-    matrix_sql = f"""SELECT COALESCE(SUM(ari.auto_selected), 0), COALESCE(SUM(ari.selected), 0)
-        FROM storage_standards_assortmentstandard std
-        JOIN assortment_assortmentresultitem ari ON ari.id = std.result_item_id
-        JOIN nomenclature_sku sku ON std.sku_id = sku.id
-        LEFT JOIN nomenclature_businessline bl ON sku.business_line_id = bl.id
-        LEFT JOIN nomenclature_productgroup pg ON sku.product_group_id = pg.id
-        WHERE {where_sql}"""
+    matrix_sql = f"""SELECT
+                COALESCE(SUM(CASE WHEN ari.auto_selected THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN ari.selected THEN 1 ELSE 0 END), 0)
+            FROM storage_standards_assortmentstandard std
+            JOIN assortment_assortmentresultitem ari ON ari.id = std.result_item_id
+            JOIN nomenclature_sku sku ON std.sku_id = sku.id
+            LEFT JOIN nomenclature_businessline bl ON sku.business_line_id = bl.id
+            LEFT JOIN nomenclature_productgroup pg ON sku.product_group_id = pg.id
+            WHERE {where_sql}"""
     with connection.cursor() as _cur:
         _cur.execute(matrix_sql, params)
         auto_sel, sel = _cur.fetchone()
