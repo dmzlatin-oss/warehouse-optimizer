@@ -5,6 +5,7 @@ from django.http import JsonResponse
 from django.db.models import Q
 from django.db.models import OuterRef, Subquery
 from django.db import transaction
+from django.utils import timezone
 from .models import StorageStandard, StorageStandardParams, ForecastResult, AssortmentStandard
 from .models import StorageStandardUserSettings, AssortmentModelMape
 from apps.core.views import safe_int, safe_float
@@ -94,8 +95,30 @@ def standards_calculate(request, task_id):
         return _forbidden(task_id)
 
     if request.method == 'POST':
-        _calculate_all_standards(task, recalculate=True)
-        count = AssortmentStandard.objects.filter(task=task).count()
+        # Concurrency guard (compare-and-swap). A full recalculation takes
+        # minutes and rewrites every row for this task, so two users hitting
+        # "Calculate" at the same time would interleave DELETE + bulk_create
+        # and produce a half-written table (or a unique-constraint error).
+        # This single conditional UPDATE is atomic in the database: exactly one
+        # caller flips the task to 'running'; anyone else gets 409 and must
+        # wait instead of corrupting the result.
+        from apps.assortment.models import AssortmentTask as _Task
+        claimed = _Task.objects.filter(
+            pk=task_id, status__in=['pending', 'failed', 'completed']
+        ).update(status='running', started_at=timezone.now())
+        if not claimed:
+            return JsonResponse(
+                {'ok': False, 'error': 'Расчёт по этой задаче уже выполняется'},
+                status=409,
+            )
+
+        try:
+            _calculate_all_standards(task, recalculate=True)
+            count = AssortmentStandard.objects.filter(task=task).count()
+        except Exception:
+            _Task.objects.filter(pk=task_id).update(status='failed')
+            raise
+        _Task.objects.filter(pk=task_id).update(status='completed')
         return JsonResponse({'ok': True, 'count': count})
 
     return JsonResponse({'error': 'POST required'}, status=405)

@@ -470,18 +470,28 @@ def task_recalculate(request, pk):
     if not _owns_task(request.user, task):
         return _forbidden(pk)
     from apps.storage_standards.models import AssortmentStandard
-    
+
+    # Concurrency guard FIRST: claim the task before wiping any rows, so a
+    # second concurrent request cannot delete the standards of a run that is
+    # currently in progress. Same atomic compare-and-swap as the standards
+    # calculation endpoint.
+    claimed = AssortmentTask.objects.filter(
+        pk=pk, status__in=['pending', 'failed', 'completed']
+    ).update(status='running')
+    if not claimed:
+        messages.error(request, 'Оптимизация по этой задаче уже выполняется')
+        return redirect('assortment:task_detail', pk=task.pk)
+
     # Clear existing results (atomic: never leave the table half-wiped)
     with transaction.atomic():
         AssortmentStandard.objects.filter(task=task).delete()
-        task.status = 'pending'
         task.result = None
-        task.save()
+        task.save(update_fields=['result'])
 
     # Run optimization (kept outside the transaction — long synchronous work)
     from .tasks import run_assortment_optimization_task
     run_assortment_optimization_task(task.id)
-    
+
     messages.success(request, 'Оптимизация пересчитана. Нормативы обнулены.')
     return redirect('assortment:task_detail', pk=task.pk)
 

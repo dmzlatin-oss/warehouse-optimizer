@@ -661,17 +661,22 @@ function calculateStandards() {
         credentials: 'same-origin',
         headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
     })
-    .then(r => r.json())
-    .then(data => {
-        if (data.ok) {
-            status.textContent = `Готово: ${data.count} SKU`;
-            status.className = 'text-xs text-green-600';
-            resetAndLoad();
-        } else {
-            status.textContent = 'Ошибка: ' + (data.error || 'неизвестно');
-            status.className = 'text-xs text-red-600';
-        }
-    })
+    .then(r => r.json().then(data => ({ ok: r.ok, status: r.status, data })))
+        .then(({ status: httpStatus, data }) => {
+            if (data.ok) {
+                status.textContent = `Готово: ${data.count} SKU`;
+                status.className = 'text-xs text-green-600';
+                resetAndLoad();
+            } else if (httpStatus === 409) {
+                // Another user already started this calculation — not an error,
+                // just tell them to wait instead of showing a red failure.
+                status.textContent = data.error || 'Расчёт уже выполняется';
+                status.className = 'text-xs text-orange-600';
+            } else {
+                status.textContent = 'Ошибка: ' + (data.error || 'неизвестно');
+                status.className = 'text-xs text-red-600';
+            }
+        })
     .catch(err => {
         status.textContent = 'Ошибка сети';
         status.className = 'text-xs text-red-600';
