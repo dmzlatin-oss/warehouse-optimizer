@@ -1,6 +1,16 @@
 import os
 from pathlib import Path
 
+# Load a local .env file (if present) into the process environment BEFORE any
+# setting reads os.environ. Real environment variables always win, so system /
+# container configuration is not silently overridden by the file. Without this,
+# the .env described in DEPLOY.md was never actually read by the app.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent.parent / '.env', override=False)
+except Exception:  # pragma: no cover - dotenv is optional
+    pass
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 # Secret key: prefer an environment-provided value (set DJANGO_SECRET_KEY in
@@ -125,10 +135,17 @@ AUTH_USER_MODEL = 'core.User'
 LOGIN_URL = '/accounts/login/'
 LOGIN_REDIRECT_URL = '/'
 
-# Celery — sync mode (no Redis needed)
-CELERY_TASK_ALWAYS_EAGER = True
-CELERY_BROKER_URL = 'memory://'
-CELERY_RESULT_BACKEND = 'cache+memory://'
+# Celery — sync mode by default (no Redis needed for dev/single-user).
+# For multi-user production set the environment variables and restart:
+#   CELERY_TASK_ALWAYS_EAGER=0
+#   CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+#   CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
+# With ALWAYS_EAGER truthy Celery runs tasks inline in the calling request, so
+# a long calculation still blocks the HTTP response. Set it to a false-y value
+# on the server to hand work to a real worker (see DEPLOY.md).
+CELERY_TASK_ALWAYS_EAGER = os.environ.get('CELERY_TASK_ALWAYS_EAGER', '1') not in ('0', 'false', 'False', '')
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'memory://')
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'cache+memory://')
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

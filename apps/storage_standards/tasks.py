@@ -7,6 +7,45 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+@shared_task(bind=True, max_retries=0)
+def calculate_task_standards(self, task_id: int):
+    """Compute storage standards for one assortment task, in the background.
+
+    This is the background entry point for the SAME pipeline the
+    ``standards_calculate`` view uses (``_calculate_all_standards``) — it is NOT
+    the legacy warehouse-wide task below. Keeping one pipeline means the numbers
+    are identical whether a user waits on an HTTP response or polls a task.
+
+    Concurrency: re-uses the same compare-and-swap claim as the view, so a
+    request and a queued job can never both calculate the same task. A task that
+    is already ``running`` is skipped rather than recalculated.
+    """
+    from django.utils import timezone as _tz
+    from apps.assortment.models import AssortmentTask
+    from .models import AssortmentStandard
+    from .views import _calculate_all_standards
+
+    claimed = AssortmentTask.objects.filter(
+        pk=task_id, status__in=['pending', 'failed', 'completed']
+    ).update(status='running', started_at=_tz.now())
+    if not claimed:
+        logger.info('calculate_task_standards: task %s already running, skipped', task_id)
+        return {'ok': False, 'skipped': True, 'task_id': task_id}
+
+    try:
+        task = AssortmentTask.objects.get(pk=task_id)
+        _calculate_all_standards(task, recalculate=True)
+        count = AssortmentStandard.objects.filter(task=task).count()
+    except Exception as exc:
+        AssortmentTask.objects.filter(pk=task_id).update(status='failed')
+        logger.exception('calculate_task_standards failed for task %s: %s', task_id, exc)
+        raise
+
+    AssortmentTask.objects.filter(pk=task_id).update(status='completed')
+    logger.info('calculate_task_standards: task %s done, %s standards', task_id, count)
+    return {'ok': True, 'count': count, 'task_id': task_id}
+
+
 @shared_task(bind=True)
 def run_storage_standards_task(
     self,

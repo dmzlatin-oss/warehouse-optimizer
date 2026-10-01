@@ -96,6 +96,12 @@ DJANGO_SECRET_KEY=сгенерируйте_случайный_ключ
 DJANGO_SETTINGS_MODULE=config.settings.production
 ALLOWED_HOSTS=localhost,127.0.0.1,IP_СЕРВЕРА
 TIME_ZONE=Europe/Moscow
+
+# Фоновые расчёты: оставьте 1 для одиночной работы,
+# поставьте 0 после установки Redis (см. раздел 9b).
+CELERY_TASK_ALWAYS_EAGER=1
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
 ```
 
 > **Генерация ключа** (PowerShell):
@@ -206,6 +212,70 @@ nssm install WarehouseOptimizer
 # Path: C:\warehouse-optimizer\venv\Scripts\python.exe
 # Arguments: run_server.py
 # Startup directory: C:\warehouse-optimizer
+```
+
+---
+
+## 9b. Фоновые расчёты (Celery + Redis) — для многопользовательского режима
+
+По умолчанию расчёт выполняется синхронно (в том же запросе). Для работы
+2+ пользователей одновременно включите настоящего воркера Celery.
+
+### Установите Redis (Windows)
+
+```powershell
+# Через winget
+winget install Redis.Redis
+
+# Или скачайте: https://github.com/memcached/redis-windows/releases
+# Запуск без установки как сервиса:
+.\redis-server.exe --port 6379
+```
+
+### Включите фоновый режим в `.env`
+
+```ini
+CELERY_TASK_ALWAYS_EAGER=0
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
+```
+
+### Запустите воркер (отдельное окно)
+
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
+celery -A config worker -l info --pool=solo
+```
+
+> `--pool=solo` обязателен на Windows ( multiprocessing pool там не поддерживается).
+
+### Автозапуск воркера (Task Scheduler)
+
+Создайте `start_worker.bat`:
+```batch
+@echo off
+cd /d C:\warehouse-optimizer
+call venv\Scripts\activate
+celery -A config worker -l info --pool=solo
+```
+И добавьте в Task Scheduler: действие «Запустить программу» → `C:\warehouse-optimizer\start_worker.bat`,
+триггер «При запуске», а также **перезапуск при сбое**.
+
+### Как это работает
+
+* При `CELERY_TASK_ALWAYS_EAGER=1` (по умолчанию) расчёт идёт в браузере: пользователь
+  ждёт ~2 минуты, страница обновляется сама.
+* При `CELERY_TASK_ALWAYS_EAGER=0` сервер мгновенно отвечает «в очереди» (HTTP 202),
+  а считает воркер. Кнопка «Рассчитать нормативы» возвращает управление сразу.
+* Если расчёт уже идёт (другой пользователь или воркер), сервер отвечает **409**,
+  и интерфейс покажет «Расчёт по этой задаче уже выполняется».
+
+### Проверка что воркер работает
+
+```powershell
+celery -A config inspect ping
+celery -A config inspect active
 ```
 
 ---

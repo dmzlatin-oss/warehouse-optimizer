@@ -95,6 +95,16 @@ def standards_calculate(request, task_id):
         return _forbidden(task_id)
 
     if request.method == 'POST':
+        # Long job (~minutes). When a real Celery worker is available, hand the
+        # work to it and answer immediately so the HTTP connection is not held
+        # for the whole calculation. In eager mode (dev / no broker) the very
+        # same pipeline runs inline, which keeps single-user behaviour intact.
+        from django.conf import settings as _settings
+        if not getattr(_settings, 'CELERY_TASK_ALWAYS_EAGER', True):
+            from apps.storage_standards.tasks import calculate_task_standards
+            calculate_task_standards.delay(task_id)
+            return JsonResponse({'ok': True, 'queued': True}, status=202)
+
         # Concurrency guard (compare-and-swap). A full recalculation takes
         # minutes and rewrites every row for this task, so two users hitting
         # "Calculate" at the same time would interleave DELETE + bulk_create
