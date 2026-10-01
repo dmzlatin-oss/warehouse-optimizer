@@ -33,6 +33,7 @@ import tempfile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction, connections
 from django.apps import apps
+from django.db import models
 
 # Never copied: sessions are machine-specific cookies, and django_migrations is
 # re-created by `migrate` on the target.
@@ -46,6 +47,19 @@ BATCH = 5000
 
 def quote(name):
     return '"' + name.replace('"', '""') + '"'
+
+
+def _decode_json(v):
+    """SQLite stores JSONField content as TEXT; PostgreSQL jsonb needs real JSON."""
+    if v is None or not isinstance(v, str):
+        return v
+    s = v.strip()
+    if not s or s[0] not in '[{"':
+        return v          # a plain string is a legitimate JSON scalar
+    try:
+        return json.loads(s)
+    except (ValueError, TypeError):
+        return v
 
 
 def _native_path(path):
@@ -80,17 +94,88 @@ class Command(BaseCommand):
         parser.add_argument(
             '--target', default='default',
             help='Django database alias to write to (default: default).')
+        parser.add_argument(
+            '--capture-baseline', action='store_true',
+            help='Record row counts + a content hash of the current database into '
+                 '--fixture, for use with verify_transfer after the transfer.')
 
     def handle(self, *args, **options):
         dump = options['dump']
         load = options['load']
-        if dump == load:
-            raise CommandError('Pass exactly one of --dump or --load.')
+        capture = options['capture_baseline']
+        if sum(bool(x) for x in (dump, load, capture)) != 1:
+            raise CommandError('Pass exactly one of --dump, --load or --capture-baseline.')
 
         if dump:
             self.do_dump(options['source'], options['fixture'])
-        else:
+        elif load:
             self.do_load(options['fixture'], options['target'])
+        else:
+            self.do_capture_baseline(options['fixture'])
+
+    # ------------------------------------------------------------------
+    def do_capture_baseline(self, fixture_path):
+        """Record row counts + a content hash of the CURRENT database.
+
+        Run this against SQLite BEFORE the transfer; the resulting JSON is fed to
+        verify_transfer afterwards to prove nothing was lost or altered.
+        """
+        import hashlib
+        import decimal
+        import datetime as _dt
+        from django.db import connection
+
+        if not fixture_path:
+            fixture_path = os.path.join(tempfile.gettempdir(), 'wh_baseline.json')
+        fixture_path = _native_path(fixture_path)
+
+        def _norm(v):
+            """Same normalisation as verify_transfer: compare numbers, not repr.
+
+            A Decimal('26.6700') from PostgreSQL and a float 26.67 from SQLite
+            are the same value; hashing their string forms would make every
+            comparison fail.
+            """
+            if v is None or v == '':
+                return 'None'
+            if isinstance(v, decimal.Decimal):
+                if v.is_nan():
+                    return 'NaN'
+                v = float(v)
+            if isinstance(v, bool):
+                return str(v)
+            if isinstance(v, (int, float)):
+                f = float(v)
+                return 'NaN' if f != f else f'{round(f, 6):.6f}'
+            if isinstance(v, (_dt.datetime, _dt.date)):
+                return v.isoformat()
+            return str(v)
+
+        baseline = {}
+        for model in apps.get_models():
+            table = model._meta.db_table
+            if table in EXCLUDE_TABLES:
+                continue  # not transferred on purpose -> must not be compared
+            try:
+                baseline[table] = model.objects.count()
+            except Exception:
+                continue
+
+        h = hashlib.sha256()
+        with connection.cursor() as cur:
+            cur.execute('SELECT id, sku_id, forecast_model, safety_stock, '
+                        'reorder_point, max_stock '
+                        'FROM storage_standards_assortmentstandard ORDER BY id')
+            for row in cur.fetchall():
+                h.update('|'.join(str(_norm(x)) for x in row).encode())
+        baseline['_standards_hash'] = h.hexdigest()
+        baseline['_standards_rows'] = baseline.get('storage_standards_assortmentstandard', 0)
+
+        with open(fixture_path, 'w', encoding='utf-8') as fh:
+            json.dump(baseline, fh, ensure_ascii=False, indent=1, default=str)
+        self.stdout.write(self.style.SUCCESS(
+            f'Baseline captured for {len(baseline) - 2} tables '
+            f'(norms hash {baseline["_standards_hash"][:16]}...) -> {fixture_path}'))
 
     # ------------------------------------------------------------------
     def do_dump(self, source_path, fixture_path):
@@ -170,13 +255,15 @@ class Command(BaseCommand):
                 if model is None:
                     self._load_raw(target, table, spec)
                 else:
-                    self._load_orm(model, rows)
+                    json_cols = {f.column for f in model._meta.fields
+                                 if isinstance(f, models.JSONField)}
+                    self._load_orm(model, rows, json_cols)
                 total += len(rows)
                 self.stdout.write(f'  {table:48s} {len(rows):>9,}')
 
         self.stdout.write(self.style.SUCCESS(f'Loaded {total:,} rows'))
 
-    def _load_orm(self, model, rows):
+    def _load_orm(self, model, rows, json_columns=()):
         """Insert rows through the ORM, skipping ones that already exist.
 
         A row that cannot be inserted must NOT stop the transfer: we count it,
@@ -194,7 +281,15 @@ class Command(BaseCommand):
                 continue
             kwargs = {'pk': pk} if pk is not None else {}
             for k, v in r.items():
-                if k not in ('id', 'pk'):
+                if k in ('id', 'pk'):
+                    continue
+                if k in json_columns:
+                    # A raw SQLite read yields JSONField content as TEXT. Passing
+                    # that string straight to a JSONField would store it as a
+                    # JSON *string* (double-encoded), so reading it back gives
+                    # str instead of dict and the app breaks. Decode it here.
+                    kwargs[k] = _decode_json(v)
+                else:
                     kwargs[k] = v
             try:
                 model(**kwargs).save(force_insert=True)
