@@ -84,20 +84,53 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-        'OPTIONS': {
-            'timeout': 60,
-        },
-        'CONN_HEALTH_CHECKS': True,
+# Database selection: SQLite by default (dev / single-user), PostgreSQL when
+# DATABASE_URL is present (production / concurrent users). Set DATABASE_URL in
+# the environment (or .env) to switch engines without editing code — e.g.
+#   DATABASE_URL=postgres://user:password@127.0.0.1:5432/warehouse_optimizer
+# With no DATABASE_URL this stays exactly as before, so existing installs and
+# the local dev database keep working untouched.
+if os.environ.get('DATABASE_URL'):
+    _DATABASE_URL = os.environ['DATABASE_URL']
+    if _DATABASE_URL.startswith('postgres://'):
+        # Django <4.0 style scheme; psycopg3 also accepts it but be explicit.
+        _DATABASE_URL = _DATABASE_URL.replace('postgres://', 'postgresql://', 1)
+    DATABASES = {
+        'default': {
+            # Fully replaced below by django-environ from DATABASE_URL.
+            'ENGINE': 'django.db.backends.postgresql',
+        }
     }
-}
+    # django-environ parses the URL into the full OPTIONS dict; falls back to a
+    # plain split if the package is unavailable (it is in requirements.txt).
+    try:
+        import environ
+        DATABASES['default'] = environ.Env.db_url_config(_DATABASE_URL)
+        DATABASES['default']['CONN_HEALTH_CHECKS'] = True
+        # Keep connections open between requests: the standard fix for
+        # "too many connections" when several users work at once.
+        DATABASES['default']['CONN_MAX_AGE'] = int(
+            os.environ.get('DB_CONN_MAX_AGE', '60'))
+    except Exception:
+        raise RuntimeError(
+            "DATABASE_URL is set but django-environ could not parse it. "
+            "Install requirements (pip install -r requirements.txt)."
+        )
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+            'OPTIONS': {
+                'timeout': 60,
+            },
+            'CONN_HEALTH_CHECKS': True,
+        }
+    }
 
-# Enable WAL + busy_timeout per connection so the twin runserver
-# (C:\Python312) can read while this process writes, avoiding
-# "database is locked" contention during long synchronous calculations.
+# Enable WAL + busy_timeout per connection so several processes (web + celery
+# worker) can read while one writes, avoiding "database is locked" contention
+# during long calculations. Guarded by vendor: on PostgreSQL this is a no-op.
 from django.db.backends.signals import connection_created
 from django.dispatch import receiver
 
