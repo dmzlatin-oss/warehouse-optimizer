@@ -292,7 +292,14 @@ class Command(BaseCommand):
                 else:
                     kwargs[k] = v
             try:
-                model(**kwargs).save(force_insert=True)
+                obj = model(**kwargs)
+                obj.save(force_insert=True)
+                # auto_now/auto_now_add columns are overwritten by save(); put the
+                # original timestamps back so history is not rewritten to the date of
+                # the migration. UPDATE bypasses those field hooks.
+                stamps = {k: r[k] for k in ('created_at', 'updated_at') if k in r}
+                if stamps:
+                    type(obj).objects.filter(pk=obj.pk).update(**stamps)
                 inserted += 1
             except Exception as exc:
                 skipped += 1
