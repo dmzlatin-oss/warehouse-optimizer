@@ -280,6 +280,96 @@ celery -A config inspect active
 
 ---
 
+## 9c. Переход на PostgreSQL (для 3+ пользователей одновременно)
+
+SQLite держит одну пишущую транзакцию, поэтому при нескольких пользователях,
+одновременно пишущих, возможна ошибка `database is locked`. PostgreSQL снимает
+это ограничение. Приложение само выбирает движок: пока переменная `DATABASE_URL`
+не задана, работает SQLite (ничего менять не нужно).
+
+### 1. Установите PostgreSQL
+
+```powershell
+winget install PostgreSQL.PostgreSQL.18
+```
+
+Во время установки запомните пароль пользователя `postgres` и порт (по умолчанию 5432).
+
+Проверьте, что служба работает:
+```powershell
+Get-Service postgresql-x64-18
+```
+
+### 2. Создайте базу и пользователя приложения
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -c "CREATE USER wh_user WITH PASSWORD 'SIPI_OBRAZTE_PASSWORD';"
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -c "CREATE DATABASE warehouse_optimizer OWNER wh_user ENCODING 'UTF8';"
+```
+
+### 3. Задайте DATABASE_URL в `.env`
+
+```ini
+DATABASE_URL=postgres://wh_user:SIPI_OBRAZTE_PASSWORD@127.0.0.1:5432/warehouse_optimizer
+DB_CONN_MAX_AGE=60
+```
+
+### 4. Примените миграции на новой базе
+
+```powershell
+cd C:\warehouse-optimizer
+.\venv\Scripts\Activate.ps1
+$env:DATABASE_URL="postgres://wh_user:SIPI_OBRAZTE_PASSWORD@127.0.0.1:5432/warehouse_optimizer"
+python manage.py migrate --settings=config.settings.production
+```
+
+### 5. Перенесите данные
+
+Перенос выполняется в два шага — сначала выгрузка из SQLite, затем загрузка в PostgreSQL:
+
+```powershell
+# Шаг 1: выгрузить из SQLite во временный файл
+python manage.py transfer_data_to_postgres --dump --fixture C:\temp\wh_fixture.json
+
+# Шаг 2: загрузить в PostgreSQL (DATABASE_URL должен быть задан!)
+python manage.py transfer_data_to_postgres --load --fixture C:\temp\wh_fixture.json
+```
+
+> Fixture содержит все данные системы — храните её во временной папке и удалите
+> после проверки переноса.
+
+Скрипт исключает `django_session` (машинные cookie) и `django_migrations`
+(их создаёт `migrate`), переносит первичные ключи как есть и **не удаляет**
+уже существующие строки — повторный запуск безопасен.
+
+### 6. Проверьте перенос
+
+```powershell
+python manage.py shell -c "from apps.nomenclature.models import SKU; from apps.storage_standards.models import AssortmentStandard; print('SKU:', SKU.objects.count()); print('Нормативы:', AssortmentStandard.objects.count())"
+```
+
+Сравните с исходной базой SQLite:
+```powershell
+# в окне БЕЗ DATABASE_URL
+python manage.py shell -c "from apps.nomenclature.models import SKU; from apps.storage_standards.models import AssortmentStandard; print('SKU:', SKU.objects.count()); print('Нормативы:', AssortmentStandard.objects.count())"
+```
+
+### 7. Создайте пользователя и проверьте расчёт
+
+```powershell
+python manage.py createsuperuser --settings=config.settings.production
+```
+
+Откройте приложение, запустите расчёт нормативов и сверьте цифры с SQLite.
+
+### Как вернуться на SQLite
+
+Уберите строку `DATABASE_URL` из `.env` и перезапустите сервис. Файл `db.sqlite3`
+остаётся на месте и не изменяется при работе через PostgreSQL.
+
+
+---
+
 ## 10. (Рекомендуется) IIS как reverse proxy
 
 Если нужен доступ через стандартный порт 80/443:
