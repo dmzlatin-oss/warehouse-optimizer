@@ -1,3 +1,4 @@
+import os
 from .base import *
 
 # Local development profile (single machine, served over plain HTTP on 0.0.0.0).
@@ -5,7 +6,12 @@ from .base import *
 # media are served directly by the dev server via config/urls.py so the UI still
 # works without collectstatic.
 DEBUG = False
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', 'testserver']
+# Read from the environment so the app can be opened over the LAN address, not
+# just localhost; 'testserver' stays available for the test client.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get(
+    'ALLOWED_HOSTS',
+    'localhost,127.0.0.1,0.0.0.0,testserver'
+).split(',') if h.strip()]
 
 # Security headers that are safe over plain HTTP (do NOT set the *Secure cookie
 # flags here — they would block login over http; that belongs to production.py).

@@ -21,7 +21,10 @@ SECRET_KEY = os.environ.get(
     'JluxoabnukzbcVejLLGUBJtSeIhW0BwoNv0inKSQSUZhsSIlteFtZg1314s7sMmd9Eg',
 )
 DEBUG = False
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0']
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get(
+    'ALLOWED_HOSTS',
+    'localhost,127.0.0.1,0.0.0.0'
+).split(',') if h.strip()]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
