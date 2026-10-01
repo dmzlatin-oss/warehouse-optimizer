@@ -923,7 +923,7 @@ def calculation_results_api(request, pk):
     from apps.nomenclature.models import SKU
 
     # --- Common WHERE clause (without BL/PG JOINs) ---
-    base_where_parts = ["w.division = %s", "sku.is_active = 1", "sku.discontinued = 0"]
+    base_where_parts = ["w.division = %s", "sku.is_active = TRUE", "sku.discontinued = FALSE"]
     base_params = [task.division]
     if date_from:
         base_where_parts.append("s.date >= %s")

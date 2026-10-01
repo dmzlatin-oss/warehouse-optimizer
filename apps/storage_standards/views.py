@@ -1330,7 +1330,14 @@ def standards_calculation_api(request, task_id):
     params = [task_id]
 
     if search:
-        where_parts.append('(sku.name LIKE %s OR sku.article LIKE %s OR sku.exchange_code LIKE %s OR sku.collection LIKE %s OR sku.series LIKE %s)')
+        # exchange_code is an IntegerField: LIKE against it is an error on
+        # PostgreSQL (integer ~~ unknown). CAST to text so a numeric code can be
+        # searched with LIKE on both engines.
+        where_parts.append(
+            '(sku.name LIKE %s OR sku.article LIKE %s '
+            "OR CAST(sku.exchange_code AS TEXT) LIKE %s "
+            'OR sku.collection LIKE %s OR sku.series LIKE %s)'
+        )
         params.extend([f'%{search}%', f'%{search}%', f'%{search}%', f'%{search}%', f'%{search}%'])
 
     for param_name, field in [
@@ -1346,9 +1353,9 @@ def standards_calculation_api(request, task_id):
 
     f_new = request.GET.get('f_new', '')
     if f_new == 'yes':
-        where_parts.append('std.is_new = 1')
+        where_parts.append('std.is_new = TRUE')
     elif f_new == 'no':
-        where_parts.append('std.is_new = 0')
+        where_parts.append('std.is_new = FALSE')
 
     f_abc = request.GET.get('f_abc', '')
     if f_abc:
@@ -1387,17 +1394,17 @@ def standards_calculation_api(request, task_id):
         params.append(f_ss)
 
     f_in_matrix = request.GET.get('f_in_matrix', '')
-    if f_in_matrix == 'yes': where_parts.append('ari.selected = 1')
-    elif f_in_matrix == 'no': where_parts.append('ari.selected = 0')
+    if f_in_matrix == 'yes': where_parts.append('ari.selected = TRUE')
+    elif f_in_matrix == 'no': where_parts.append('ari.selected = FALSE')
 
     f_in_matrix_orig = request.GET.get('f_in_matrix_orig', '')
-    if f_in_matrix_orig == 'yes': where_parts.append('ari.auto_selected = 1')
-    elif f_in_matrix_orig == 'no': where_parts.append('ari.auto_selected = 0')
+    if f_in_matrix_orig == 'yes': where_parts.append('ari.auto_selected = TRUE')
+    elif f_in_matrix_orig == 'no': where_parts.append('ari.auto_selected = FALSE')
 
     # --- Filters mirrored from the optimization (assortment) tab ---
     f_active = request.GET.get('f_active', '').strip()
-    if f_active == 'yes': where_parts.append('sku.is_active = 1')
-    elif f_active == 'no': where_parts.append('sku.is_active = 0')
+    if f_active == 'yes': where_parts.append('sku.is_active = TRUE')
+    elif f_active == 'no': where_parts.append('sku.is_active = FALSE')
 
     f_flagship = request.GET.get('f_flagship', '').strip()
     if f_flagship == 'yes': where_parts.append('sku.flagship_collection = 1')
@@ -1410,14 +1417,14 @@ def standards_calculation_api(request, task_id):
 
     # Additional SKU / standard attribute filters (mirror of ORM filters)
     f_is_active = request.GET.get('f_is_active', '').strip()
-    if f_is_active == 'yes': where_parts.append('sku.is_active = 1')
-    elif f_is_active == 'no': where_parts.append('sku.is_active = 0')
+    if f_is_active == 'yes': where_parts.append('sku.is_active = TRUE')
+    elif f_is_active == 'no': where_parts.append('sku.is_active = FALSE')
     f_discontinued = request.GET.get('f_discontinued', '').strip()
-    if f_discontinued == 'yes': where_parts.append('sku.discontinued = 1')
-    elif f_discontinued == 'no': where_parts.append('sku.discontinued = 0')
+    if f_discontinued == 'yes': where_parts.append('sku.discontinued = TRUE')
+    elif f_discontinued == 'no': where_parts.append('sku.discontinued = FALSE')
     f_made_to_order = request.GET.get('f_made_to_order', '').strip()
-    if f_made_to_order == 'yes': where_parts.append('sku.made_to_order = 1')
-    elif f_made_to_order == 'no': where_parts.append('sku.made_to_order = 0')
+    if f_made_to_order == 'yes': where_parts.append('sku.made_to_order = TRUE')
+    elif f_made_to_order == 'no': where_parts.append('sku.made_to_order = FALSE')
     f_collection_year = request.GET.get('f_collection_year', '').strip()
     if f_collection_year:
         where_parts.append('sku.collection_year = %s')
