@@ -2,6 +2,7 @@ from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from .models import SKU, BusinessLine, ProductGroup
+from apps.core import access
 
 
 ALLOWED_SORT_FIELDS = {
@@ -50,6 +51,7 @@ def _apply_filters(queryset, params):
 
 
 @login_required
+@access.division_required
 def sku_list(request):
     filter_opts = {
         'business_lines': list(BusinessLine.objects.values_list('name', flat=True).order_by('name')),
@@ -62,6 +64,8 @@ def sku_list(request):
     return render(request, 'nomenclature/sku_list.html', {'filter_opts': filter_opts})
 
 
+@login_required
+@access.division_required
 def sku_api(request):
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 100))

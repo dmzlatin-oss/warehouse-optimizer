@@ -11,6 +11,7 @@ from .models import AssortmentResultItem
 from .models import AssortmentUserSettings
 from apps.storage_standards.models import AssortmentStandard
 from .tasks import run_assortment_optimization_task
+from apps.core import access
 
 
 def _safe_float(val, default=0.0):
@@ -21,24 +22,18 @@ def _safe_float(val, default=0.0):
         return default
 
 def _can_delete(user, task):
-    if user.is_superuser:
-        return True
-    if hasattr(user, 'warehouse') and user.warehouse:
-        return user.warehouse.division == task.division
-    return False
+    """Deleting a task follows the same division scoping as viewing it."""
+    return access.can_access_task(user, task)
 
 
 def _owns_task(user, task):
-    """Access control for a single assortment task.
+    """Access control for a single assortment task (division-based).
 
-    Superusers and staff may access every task. Regular users are scoped to
-    their assigned warehouse (prevents IDOR / cross-tenant data access).
+    Delegates to apps.core.access so every app shares one rule: admins see
+    everything, other users see tasks of the divisions granted to them, and a
+    user with no grant sees nothing.
     """
-    if user.is_superuser or user.is_staff:
-        return True
-    if hasattr(user, 'warehouse') and user.warehouse_id:
-        return user.warehouse_id == task.warehouse_id
-    return False
+    return access.can_access_task(user, task)
 
 
 def _forbidden(task_id):
@@ -50,7 +45,10 @@ def _forbidden(task_id):
 
 @login_required
 def task_list(request):
-    tasks = AssortmentTask.objects.select_related('warehouse').all()
+    # Only tasks of the user's granted divisions are listed, so a scoped user
+    # cannot even see that other divisions exist.
+    tasks = access.filter_tasks(
+        request.user, AssortmentTask.objects.select_related('warehouse').all())
     deletable_ids = [t.id for t in tasks if _can_delete(request.user, t)]
     return render(request, 'assortment/task_list.html', {
         'tasks': tasks, 'deletable_ids': deletable_ids,

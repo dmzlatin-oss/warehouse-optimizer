@@ -18,6 +18,14 @@ class User(AbstractUser):
         blank=True,
         verbose_name='Основной склад'
     )
+    divisions = models.ManyToManyField(
+        'warehouses.Division',
+        blank=True,
+        related_name='users',
+        verbose_name='Подразделения',
+        help_text='Подразделения, данные которых доступны пользователю. '
+                  'Пусто = нет доступа к оптимизации и нормативам.',
+    )
     groups = models.ManyToManyField(
         Group,
         verbose_name='Группы',

@@ -9,19 +9,17 @@ from django.utils import timezone
 from .models import StorageStandard, StorageStandardParams, ForecastResult, AssortmentStandard
 from .models import StorageStandardUserSettings, AssortmentModelMape
 from apps.core.views import safe_int, safe_float
+from apps.core import access
 
 
 def _owns_task(user, task):
-    """Access control for a single assortment task.
+    """Access control for a single assortment task (division-based).
 
-    Superusers and staff may access every task. Regular users are scoped to
-    their assigned warehouse (prevents IDOR / cross-tenant data access).
+    Delegates to apps.core.access so every app shares one rule: admins see
+    everything, other users see tasks of the divisions granted to them, and a
+    user with no grant sees nothing.
     """
-    if user.is_superuser or user.is_staff:
-        return True
-    if hasattr(user, 'warehouse') and user.warehouse_id:
-        return user.warehouse_id == task.warehouse_id
-    return False
+    return access.can_access_task(user, task)
 
 
 def _forbidden(task_id):

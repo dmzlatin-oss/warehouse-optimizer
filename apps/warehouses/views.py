@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.db.models import Q
 from .models import Warehouse
+from apps.core import access
 
 
 def _apply_filters(queryset, params):
@@ -19,6 +20,8 @@ def warehouse_list(request):
     return render(request, 'warehouses/warehouse_list.html', {'divisions': divisions})
 
 
+@login_required
+@access.division_required
 def warehouse_api(request):
     page = int(request.GET.get('page', 1))
     page_size = int(request.GET.get('page_size', 100))

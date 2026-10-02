@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.db.models import Count, Avg, Sum
 from django.db.models.functions import TruncMonth
+from apps.core import access
 
 
 @login_required
@@ -10,6 +11,8 @@ def dashboard(request):
     return render(request, 'analytics/dashboard.html')
 
 
+@login_required
+@access.division_required
 def kpi_api(request):
     """API endpoint for dashboard KPIs."""
     from apps.nomenclature.models import SKU
