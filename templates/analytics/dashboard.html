@@ -1,193 +1,448 @@
 {% extends "base.html" %}
 
-{% block title %}Дашборд - Оптимизация складов{% endblock %}
+{% block title %}Дашборд — Оптимизация складов{% endblock %}
 
 {% block content %}
-<h1 class="text-2xl font-bold mb-6">Дашборд</h1>
-
-<!-- KPI Cards -->
-<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-    <div class="bg-white rounded-lg shadow p-6">
-        <div class="flex items-center">
-            <div class="p-3 bg-blue-100 rounded-full">
-                <i class="fas fa-boxes-stacked text-blue-600 text-xl"></i>
-            </div>
-            <div class="ml-4">
-                <p class="text-gray-500 text-sm">Всего SKU</p>
-                <p id="total-skus" class="text-2xl font-bold">-</p>
-            </div>
-        </div>
+<div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+    <div>
+        <h1 class="text-2xl font-bold">Дашборд</h1>
+        <p class="text-xs text-gray-500 mt-1" id="dash-period">Загрузка…</p>
     </div>
-
-    <div class="bg-white rounded-lg shadow p-6">
-        <div class="flex items-center">
-            <div class="p-3 bg-green-100 rounded-full">
-                <i class="fas fa-shopping-cart text-green-600 text-xl"></i>
-            </div>
-            <div class="ml-4">
-                <p class="text-gray-500 text-sm">Записей продаж</p>
-                <p id="total-sales-records" class="text-2xl font-bold">-</p>
-            </div>
-        </div>
-    </div>
-
-    <div class="bg-white rounded-lg shadow p-6">
-        <div class="flex items-center">
-            <div class="p-3 bg-yellow-100 rounded-full">
-                <i class="fas fa-shield-halved text-yellow-600 text-xl"></i>
-            </div>
-            <div class="ml-4">
-                <p class="text-gray-500 text-sm">Средний SS</p>
-                <p id="avg-safety-stock" class="text-2xl font-bold">-</p>
-            </div>
-        </div>
-    </div>
-
-    <div class="bg-white rounded-lg shadow p-6">
-        <div class="flex items-center">
-            <div class="p-3 bg-purple-100 rounded-full">
-                <i class="fas fa-ruble-sign text-purple-600 text-xl"></i>
-            </div>
-            <div class="ml-4">
-                <p class="text-gray-500 text-sm">Общая выручка</p>
-                <p id="total-revenue" class="text-2xl font-bold">-</p>
-            </div>
-        </div>
+    <div class="flex items-center gap-2 text-xs">
+        <label class="text-gray-600">Доля клиента в канале:</label>
+        <select id="client-share" class="border rounded px-2 py-1">
+            <option value="0.01">&gt; 1%</option>
+            <option value="0.02">&gt; 2%</option>
+            <option value="0.03">&gt; 3%</option>
+            <option value="0.05" selected>&gt; 5%</option>
+            <option value="0.10">&gt; 10%</option>
+        </select>
+        <label class="text-gray-600 ml-3">Разрез:</label>
+        <select id="group-by" class="border rounded px-2 py-1"></select>
     </div>
 </div>
 
-<!-- Charts Row -->
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-    <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-lg font-semibold mb-4">Продажи по месяцам</h2>
-        <canvas id="monthlyChart" height="200"></canvas>
-    </div>
+<!-- ============================ ПОДРАЗДЕЛЕНИЯ ============================ -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6" id="cards"></div>
 
-    <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-lg font-semibold mb-4">Продажи по складам</h2>
-        <canvas id="warehouseChart" height="200"></canvas>
+<!-- ======================= СРАВНЕНИЕ ПОДРАЗДЕЛЕНИЙ ======================= -->
+<div class="bg-white rounded-lg shadow mb-6">
+    <div class="px-4 py-3 border-b flex items-center justify-between">
+        <h2 class="font-semibold">Сравнение подразделений</h2>
+        <span class="text-xs text-gray-400">метрики за выбранный период</span>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="w-full text-xs" id="cmp-table"></table>
+    </div>
+    <div class="px-4 py-2 border-t text-xs text-gray-500" id="cmp-note"></div>
+</div>
+
+<!-- ============================== ГРАФИКИ =============================== -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+    <div class="bg-white rounded-lg shadow p-4">
+        <h3 class="font-semibold text-sm mb-3">Продажи по месяцам</h3>
+        <canvas id="trendChart" height="110"></canvas>
+    </div>
+    <div class="bg-white rounded-lg shadow p-4">
+        <h3 class="font-semibold text-sm mb-1" id="scope-title">Структура запаса</h3>
+        <p class="text-xs text-gray-400 mb-3" id="scope-sub"></p>
+        <div id="scope-bars" class="space-y-2"></div>
     </div>
 </div>
 
-<!-- Second Charts Row -->
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-    <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-lg font-semibold mb-4">Топ-10 SKU по выручке</h2>
-        <div id="top-skus" class="space-y-2">
-            <p class="text-gray-400">Загрузка...</p>
-        </div>
+<!-- ====================== НОРМАТИВЫ В РАЗРЕЗЕ ГРУПП ===================== -->
+<div class="bg-white rounded-lg shadow mb-6">
+    <div class="px-4 py-3 border-b">
+        <h2 class="font-semibold">Нормативы в разрезе групп</h2>
+        <p class="text-xs text-gray-400 mt-0.5" id="scope-table-sub"></p>
     </div>
-
-    <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-lg font-semibold mb-4">Бизнес-направления</h2>
-        <canvas id="businessLineChart" height="200"></canvas>
-    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-0" id="scope-tables"></div>
 </div>
 
-<!-- Quick Actions -->
-<div class="bg-white rounded-lg shadow p-6">
-    <h2 class="text-lg font-semibold mb-4">Быстрые действия</h2>
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <a href="{% url 'assortment:run_optimization' %}" class="block p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition">
-            <i class="fas fa-diagram-project text-blue-600 text-2xl mb-2"></i>
-            <p class="font-medium">Оптимизация ассортимента</p>
-            <p class="text-sm text-gray-500">Запустить CP-SAT оптимизацию</p>
-        </a>
-
-        <a href="{% url 'storage_standards:run_calculation' %}" class="block p-4 bg-green-50 rounded-lg hover:bg-green-100 transition">
-            <i class="fas fa-calculator text-green-600 text-2xl mb-2"></i>
-            <p class="font-medium">Расчет нормативов</p>
-            <p class="text-sm text-gray-500">Прогноз + Safety Stock</p>
-        </a>
-
-        <a href="{% url 'exports:generate_export' %}" class="block p-4 bg-purple-50 rounded-lg hover:bg-purple-100 transition">
-            <i class="fas fa-file-export text-purple-600 text-2xl mb-2"></i>
-            <p class="font-medium">Экспорт данных</p>
-            <p class="text-sm text-gray-500">Выгрузить в Excel</p>
-        </a>
+<!-- ============================== КЛИЕНТЫ =============================== -->
+<div class="bg-white rounded-lg shadow mb-6">
+    <div class="px-4 py-3 border-b">
+        <h2 class="font-semibold">Клиенты по каналам сбыта</h2>
+        <p class="text-xs text-gray-400 mt-0.5">
+            Клиенты с долей выше порога в своём канале. Строка «Прочие» — всё, что ниже порога.
+        </p>
     </div>
+    <div class="divide-y divide-gray-100" id="clients"></div>
 </div>
-{% endblock %}
 
-{% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<!-- =================== ТРЕБУЕТ ВНИМАНИЯ / БЛОКЕРЫ ==================== -->
+<div class="bg-white rounded-lg shadow mb-8" id="attention-box" style="display:none">
+    <div class="px-4 py-3 border-b">
+        <h2 class="font-semibold text-amber-700">
+            <i class="fas fa-triangle-exclamation mr-1"></i>Требует внимания
+        </h2>
+    </div>
+    <ul class="px-4 py-3 space-y-1.5 text-xs" id="attention"></ul>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-fetch('/api/kpi/')
-    .then(r => r.json())
-    .then(data => {
-        document.getElementById('total-skus').textContent = data.total_skus.toLocaleString();
-        document.getElementById('total-sales-records').textContent = (data.total_sales_records || 0).toLocaleString();
-        document.getElementById('avg-safety-stock').textContent = Math.round(data.avg_safety_stock).toLocaleString();
-        document.getElementById('total-revenue').textContent = new Intl.NumberFormat('ru-RU', {
-            style: 'currency', currency: 'RUB', maximumFractionDigits: 0
-        }).format(data.total_revenue || 0);
+const DASH = { data: null, trendChart: null, groupBy: 'abc', clientShare: 0.05 };
 
-        // Monthly sales chart
-        if (data.monthly_sales && data.monthly_sales.length > 0) {
-            const ctx0 = document.getElementById('monthlyChart').getContext('2d');
-            new Chart(ctx0, {
-                type: 'line',
-                data: {
-                    labels: data.monthly_sales.map(m => {
-                        const d = new Date(m.month);
-                        return d.toLocaleDateString('ru-RU', {month:'short', year:'2-digit'});
-                    }),
-                    datasets: [{
-                        label: 'Выручка',
-                        data: data.monthly_sales.map(m => m.total),
-                        borderColor: '#3b82f6',
-                        backgroundColor: 'rgba(59,130,246,0.1)',
-                        fill: true,
-                        tension: 0.3
-                    }]
-                },
-                options: { plugins: { legend: { display: false } } }
-            });
-        }
+const NF = new Intl.NumberFormat('ru-RU');
+const NF1 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const NF2 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
-        // Warehouse pie chart
-        if (data.sales_by_warehouse && data.sales_by_warehouse.length > 0) {
-            const ctx = document.getElementById('warehouseChart').getContext('2d');
-            new Chart(ctx, {
-                type: 'doughnut',
-                data: {
-                    labels: data.sales_by_warehouse.map(w => w.warehouse__name || 'Неизвестно'),
-                    datasets: [{
-                        data: data.sales_by_warehouse.map(w => parseInt(w.count)),
-                        backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
-                    }]
-                }
-            });
-        }
+function fmtInt(v) { return (v === null || v === undefined) ? '—' : NF.format(Math.round(v)); }
+function fmt1(v)   { return (v === null || v === undefined) ? '—' : NF1.format(v); }
+function fmt2(v)   { return (v === null || v === undefined) ? '—' : NF2.format(v); }
+function fmtPct(v, d) {
+  if (v === null || v === undefined) return '—';
+  return (v * 100).toFixed(d === undefined ? 1 : d) + '%';
+}
+function fmtMoney(v) {
+  if (v === null || v === undefined) return '—';
+  const a = Math.abs(v);
+  if (a >= 1e9) return NF2.format(v / 1e9) + ' млрд';
+  if (a >= 1e6) return NF1.format(v / 1e6) + ' млн';
+  if (a >= 1e3) return NF1.format(v / 1e3) + ' тыс';
+  return NF.format(v);
+}
+/** '—' rather than '0' when the backend reported "no data". */
+function nz(v, f) { return (v === null || v === undefined) ? '—' : f(v); }
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
 
-        // Business line chart
-        if (data.sales_by_business_line && data.sales_by_business_line.length > 0) {
-            const ctx2 = document.getElementById('businessLineChart').getContext('2d');
-            new Chart(ctx2, {
-                type: 'bar',
-                data: {
-                    labels: data.sales_by_business_line.map(b => b.sku__business_line__name || 'Другое'),
-                    datasets: [{
-                        label: 'Выручка',
-                        data: data.sales_by_business_line.map(b => parseFloat(b.total)),
-                        backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444']
-                    }]
-                },
-                options: { indexAxis: 'y', plugins: { legend: { display: false } } }
-            });
-        }
+function unitChips(obj, fmt) {
+  const keys = Object.keys(obj || {});
+  if (!keys.length) return '<span class="text-gray-300">—</span>';
+  return keys.map(k => {
+    const v = obj[k];
+    return `<span class="inline-block mr-2 whitespace-nowrap"><span class="text-gray-400">${esc(k)}</span>
+      <span class="font-medium">${fmt(v)}</span></span>`;
+  }).join('');
+}
 
-        // Top SKUs
-        if (data.top_skus && data.top_skus.length > 0) {
-            const container = document.getElementById('top-skus');
-            container.innerHTML = data.top_skus.map((s, i) => `
-                <div class="flex items-center justify-between p-2 bg-gray-50 rounded">
-                    <span class="text-sm">${i+1}. ${s.sku__name || s.sku__exchange_code}</span>
-                    <span class="text-sm font-medium text-green-600">${new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 0}).format(s.total)} ₽</span>
-                </div>
-            `).join('');
-        }
-    })
-    .catch(err => console.error('KPI load error:', err));
+// ------------------------------------------------------------------ cards
+function renderCards(d) {
+  const box = document.getElementById('cards');
+  box.innerHTML = d.cards.map(c => {
+    const t = c.task || {};
+    const warn = !t.standards_ready;
+    const pending = t.pending_task_id
+      ? `<div class="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+           Есть более свежая задача <a href="/assortment/${t.pending_task_id}/" class="underline">№${t.pending_task_id}</a>,
+           но нормативы по ней не рассчитаны
+         </div>` : '';
+    const taskLine = t.id
+      ? `<div class="mt-2 text-xs text-gray-500">
+           Задача <a href="/assortment/${t.id}/" class="text-blue-600 hover:underline">№${t.id}</a>
+           · ${esc(t.period)} · ${esc(t.criterion || '')}
+         </div>` : '<div class="mt-2 text-xs text-gray-400">Нет задач оптимизации</div>';
+
+    return `
+    <div class="bg-white rounded-lg shadow p-4">
+      <div class="flex items-start justify-between gap-2">
+        <h2 class="font-semibold">${esc(c.division)}</h2>
+        <span class="text-xs px-2 py-0.5 rounded ${warn ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}">
+          ${warn ? 'нормативы не рассчитаны' : 'нормативы рассчитаны'}
+        </span>
+      </div>
+      ${taskLine}
+      ${pending}
+      <div class="grid grid-cols-2 gap-3 mt-3 text-sm">
+        <div><div class="text-xs text-gray-500">Покрытие матрицы</div>
+             <div class="font-semibold">${nz(c.matrix_share, v => fmtPct(v, 0))}
+               <span class="text-gray-400 font-normal text-xs">(${fmtInt(c.in_matrix)} из ${fmtInt(c.total_skus)})</span></div></div>
+        <div><div class="text-xs text-gray-500">Покрытие в днях</div>
+             <div class="font-semibold">${nz(c.coverage_days, v => fmtInt(v) + ' дн')}</div></div>
+        <div><div class="text-xs text-gray-500">Оборачиваемость</div>
+             <div class="font-semibold">${nz(c.turnover, v => fmt2(v) + '×')}</div></div>
+        <div><div class="text-xs text-gray-500">Доля новинок</div>
+             <div class="font-semibold">${nz(c.is_new_share, v => fmtPct(v, 0))}</div></div>
+      </div>
+      <div class="mt-3 pt-3 border-t text-xs space-y-1">
+        <div><span class="text-gray-500">Выручка / прибыль:</span>
+             <span class="font-medium">${fmtMoney(c.revenue)}</span> /
+             <span class="font-medium">${fmtMoney(c.profit)}</span> ₽</div>
+        <div><span class="text-gray-500">Продажи, 12 мес:</span> ${unitChips(c.qty_by_unit, fmtInt)}</div>
+        <div><span class="text-gray-500">Остаток на ${esc(d.stock_date || '—')}:</span> ${unitChips(c.stock_by_unit, fmtInt)}</div>
+        <div><span class="text-gray-500">Страховой запас:</span>
+             ${c.ss_by_unit && Object.keys(c.ss_by_unit).length ? unitChips(c.ss_by_unit, fmtInt)
+                : '<span class="text-gray-300">—</span>'}
+             <span class="text-gray-400">· точка заказа ${fmtInt(c.reorder_point)} · максимум ${fmtInt(c.max_stock)}</span></div>
+        <div><span class="text-gray-500">Средний MAPE прогноза:</span>
+             ${nz(c.mape_avg, v => fmtPct(v / 100, 1))}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ------------------------------------------------------- comparison table
+function renderComparison(d) {
+  const head = `<thead class="bg-gray-50"><tr>
+      <th class="px-3 py-2 text-left">Подразделение</th>
+      <th class="px-3 py-2 text-right">Матрица</th>
+      <th class="px-3 py-2 text-right">SKU в матрице</th>
+      <th class="px-3 py-2 text-right">Выручка, ₽</th>
+      <th class="px-3 py-2 text-right">Прибыль, ₽</th>
+      <th class="px-3 py-2 text-right">Продажи, шт.</th>
+      <th class="px-3 py-2 text-right">Остаток</th>
+      <th class="px-3 py-2 text-right">Покрытие, дн</th>
+      <th class="px-3 py-2 text-right">Оборот</th>
+      <th class="px-3 py-2 text-right">Новинки</th>
+      <th class="px-3 py-2 text-right">MAPE</th>
+      <th class="px-3 py-2 text-center">Нормативы</th>
+    </tr></thead>`;
+
+  const rows = d.comparison.map(r => {
+    // worst / best coverage for quick visual scanning
+    const covs = d.comparison.map(x => x.coverage_days).filter(v => v !== null && v !== undefined);
+    const maxCov = covs.length ? Math.max(...covs) : null;
+    const covCls = (maxCov && r.coverage_days === maxCov) ? 'text-red-600 font-semibold' : '';
+    return `<tr class="border-t hover:bg-gray-50">
+      <td class="px-3 py-2 font-medium">${esc(r.division)}</td>
+      <td class="px-3 py-2 text-right">${nz(r.matrix_share, v => fmtPct(v, 0))}</td>
+      <td class="px-3 py-2 text-right">${fmtInt(r.in_matrix)} <span class="text-gray-400">/ ${fmtInt(r.total_skus)}</span></td>
+      <td class="px-3 py-2 text-right">${fmtMoney(r.revenue)}</td>
+      <td class="px-3 py-2 text-right">${fmtMoney(r.profit)}</td>
+      <td class="px-3 py-2 text-right">${fmtInt(r.qty_total)}</td>
+      <td class="px-3 py-2 text-right">${fmtInt(r.stock_total)}</td>
+      <td class="px-3 py-2 text-right ${covCls}">${nz(r.coverage_days, fmtInt)}</td>
+      <td class="px-3 py-2 text-right">${nz(r.turnover, v => fmt2(v) + '×')}</td>
+      <td class="px-3 py-2 text-right">${nz(r.is_new_share, v => fmtPct(v, 0))}</td>
+      <td class="px-3 py-2 text-right">${nz(r.mape_avg, v => fmtPct(v / 100, 0))}</td>
+      <td class="px-3 py-2 text-center">${r.standards_ready
+          ? '<i class="fas fa-check text-green-600"></i>'
+          : '<i class="fas fa-exclamation-triangle text-amber-500" title="нормативы не рассчитаны"></i>'}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('cmp-table').innerHTML = head + `<tbody>${rows}</tbody>`;
+
+  // best/worst deltas so the "comparison" actually says something
+  const notes = [];
+  const byCov = [...d.comparison].sort((a, b) => (b.coverage_days ?? -1) - (a.coverage_days ?? -1));
+  if (byCov.length > 1 && byCov[0].coverage_days !== null && byCov[1].coverage_days !== null) {
+    const diff = byCov[0].coverage_days - byCov[1].coverage_days;
+    notes.push(`Дольше всего запаса — ${esc(byCov[0].division)}: ${fmtInt(byCov[0].coverage_days)} дн против
+                ${fmtInt(byCov[1].coverage_days)} дн (разница ${fmtInt(diff)} дн, оборачиваемость
+                ${fmt2(byCov[0].turnover)}× против ${fmt2(byCov[1].turnover)}×).`);
+  }
+  const noStd = d.comparison.filter(r => !r.standards_ready).map(r => r.division);
+  if (noStd.length) notes.push(`Нормативы не рассчитаны: ${noStd.map(esc).join(', ')}.`);
+  document.getElementById('cmp-note').innerHTML = notes.join(' ') ||
+    'Данных для сравнения недостаточно.';
+}
+
+// ------------------------------------------------------------------ charts
+function renderTrend(d) {
+  const ctx = document.getElementById('trendChart');
+  if (DASH.trendChart) { DASH.trendChart.destroy(); DASH.trendChart = null; }
+  const months = [...new Set(Object.values(d.trend).flat().map(p => p.month))].sort();
+  if (!months.length) return;
+  const datasets = d.divisions.map((div, i) => ({
+    label: div,
+    data: months.map(m => {
+      const p = (d.trend[div] || []).find(x => x.month === m);
+      return p ? p.revenue : 0;
+    }),
+    borderColor: ['#2563eb', '#dc2626', '#059669', '#d97706'][i % 4],
+    backgroundColor: ['#2563eb', '#dc2626', '#059669', '#d97706'][i % 4],
+    tension: 0.3,
+    borderWidth: 2,
+  }));
+  DASH.trendChart = new Chart(ctx, {
+    type: 'line',
+    data: { labels: months, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { boxWidth: 10, font: { size: 10 } } } },
+      scales: { y: { ticks: { callback: v => fmtMoney(v), font: { size: 9 } } },
+               x: { ticks: { font: { size: 9 }, maxRotation: 0 } } },
+    },
+  });
+}
+
+function renderScope(d) {
+  const mode = d.scopes.mode, label = d.scopes.label;
+  document.getElementById('scope-title').textContent = 'Страховой запас: ' + label;
+  document.getElementById('scope-sub').textContent =
+    `${d.window.start} — ${d.window.end}`;
+
+  const blocks = document.getElementById('scope-tables');
+  blocks.innerHTML = d.divisions.map(div => {
+    const s = (d.scopes.by_division || {})[div];
+    if (!s) return '';
+    const inner = !s.standards_ready
+      ? '<div class="px-4 py-6 text-xs text-amber-700">Нормативы по этой задаче не рассчитаны</div>'
+      : `<div class="overflow-x-auto"><table class="w-full text-xs">
+          <thead class="bg-gray-50"><tr>
+            <th class="px-3 py-2 text-left">${esc(label)}</th>
+            <th class="px-3 py-2 text-right">SKU</th>
+            <th class="px-3 py-2 text-right">Страховой запас</th>
+            <th class="px-3 py-2 text-right">Точка заказа</th>
+            <th class="px-3 py-2 text-right">Максимум</th>
+          </tr></thead><tbody>` +
+        s.buckets.map(b => `<tr class="border-t">
+            <td class="px-3 py-1.5">${esc(b.label)}</td>
+            <td class="px-3 py-1.5 text-right">${fmtInt(b.skus)}</td>
+            <td class="px-3 py-1.5 text-right">${fmtInt(b.safety_stock)}</td>
+            <td class="px-3 py-1.5 text-right">${fmtInt(b.reorder_point)}</td>
+            <td class="px-3 py-1.5 text-right">${fmtInt(b.max_stock)}</td>
+          </tr>`).join('') + '</tbody></table></div>';
+    return `<div class="border-r last:border-r-0">
+      <div class="px-4 py-2 border-b bg-gray-50 font-medium text-sm">${esc(div)}
+        <span class="text-xs text-gray-400 font-normal">задача №${s.task_id}</span></div>${inner}</div>`;
+  }).join('');
+
+  document.getElementById('scope-table-sub').textContent =
+    `Разрез: ${label}. Переключается в правом верхнем углу.`;
+
+  // horizontal bars: safety stock by group, divisions side by side
+  const bars = document.getElementById('scope-bars');
+  const max = Math.max(1, ...Object.values(d.scopes.by_division || {})
+    .flatMap(s => s.buckets.map(b => b.safety_stock)));
+  bars.innerHTML = d.divisions.map((div, i) => {
+    const s = (d.scopes.by_division || {})[div] || { buckets: [] };
+    if (!s.buckets.length || !s.standards_ready) {
+      return `<div class="text-xs text-amber-700">${esc(div)}: нормативы не рассчитаны</div>`;
+    }
+    const color = ['#2563eb', '#dc2626'][i % 2];
+    return `<div>
+      <div class="text-xs font-medium mb-1">${esc(div)}</div>` +
+      s.buckets.filter(b => b.safety_stock > 0).map(b => `
+        <div class="flex items-center gap-2">
+          <div class="w-24 text-xs text-gray-500 truncate" title="${esc(b.label)}">${esc(b.label)}</div>
+          <div class="flex-1 bg-gray-100 rounded" style="height:10px">
+            <div style="width:${(b.safety_stock / max * 100).toFixed(1)}%;height:10px;background:${color}" class="rounded"></div>
+          </div>
+          <div class="w-20 text-xs text-right">${fmtInt(b.safety_stock)}</div>
+        </div>`).join('') + '</div>';
+  }).join('');
+}
+
+// ----------------------------------------------------------------- clients
+function renderClients(d) {
+  const box = document.getElementById('clients');
+  if (!d.clients.length) { box.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
+  const thr = d.client_threshold;
+
+  box.innerHTML = d.clients.map(b => {
+    const merged = b.channel_variants.length > 1
+      ? `<span class="ml-2 text-xs text-gray-400">в выгрузке: ${b.channel_variants.map(esc).join(' · ')}</span>` : '';
+    const head = `<div class="px-4 py-2 bg-gray-50 flex items-center justify-between">
+        <span class="font-medium text-sm">${esc(b.channel)}${merged}</span>
+        <span class="text-xs text-gray-500">выручка канала ${fmtMoney(b.channel_revenue)} ₽ ·
+          порог ${fmtPct(thr, 0)} · показано ${b.clients.length} клиентов</span>
+      </div>`;
+    const rows = b.clients.map(c => `<tr class="border-t hover:bg-gray-50">
+        <td class="px-4 py-1.5 font-mono text-xs">${esc(c.client)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtInt(c.qty)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtMoney(c.revenue)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtMoney(c.profit)}</td>
+        <td class="px-4 py-1.5 text-right font-medium">${fmtPct(c.share, 1)}</td>
+        <td class="px-4 py-1.5"><div class="bg-gray-100 rounded" style="height:8px">
+          <div class="rounded" style="width:${(c.share * 100).toFixed(1)}%;height:8px;background:#2563eb"></div>
+        </div></td>
+      </tr>`).join('');
+    const other = `<tr class="border-t bg-gray-50 text-gray-500">
+        <td class="px-4 py-1.5 text-xs">Прочие (ниже порога)</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtInt(b.others.qty)}</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.revenue)}</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.profit)}</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtPct(b.others.share, 1)}</td>
+        <td class="px-4 py-1.5"></td>
+      </tr>`;
+
+    return head + `<div class="overflow-x-auto"><table class="w-full text-xs">
+        <thead class="bg-white"><tr>
+          <th class="px-4 py-1.5 text-left">Клиент</th>
+          <th class="px-4 py-1.5 text-right">Объём, шт.</th>
+          <th class="px-4 py-1.5 text-right">Выручка, ₽</th>
+          <th class="px-4 py-1.5 text-right">Прибыль, ₽</th>
+          <th class="px-4 py-1.5 text-right">Доля в канале</th>
+          <th class="px-4 py-1.5 w-32"></th>
+        </tr></thead><tbody>${rows}${other}</tbody></table></div>`;
+  }).join('');
+}
+
+// -------------------------------------------------------------- attention
+function renderAttention(d) {
+  const items = [];
+  d.cards.forEach(c => {
+    const t = c.task || {};
+    if (t.pending_task_id) {
+      items.push(`<li>Новая задача <a class="underline" href="/assortment/${t.pending_task_id}/">№${t.pending_task_id}</a>
+        (${esc(c.division)}) ещё без нормативов — показан расчёт по задаче №${t.id}.</li>`);
+    } else if (!t.standards_ready) {
+      items.push(`<li>${esc(c.division)}: нормативы не рассчитаны — метрики запасов пустые.</li>`);
+    }
+    if (c.coverage_days !== null && c.coverage_days > 180) {
+      items.push(`<li>${esc(c.division)}: перезапас — покрытие ${fmtInt(c.coverage_days)} дн
+        (нормально 30–90 дн).</li>`);
+    }
+    if (c.coverage_days !== null && c.coverage_days < 14) {
+      items.push(`<li>${esc(c.division)}: риск недозапаса — покрытие всего ${fmtInt(c.coverage_days)} дн.</li>`);
+    }
+    if (c.mape_avg !== null && c.mape_avg > 30) {
+      items.push(`<li>${esc(c.division)}: средняя ошибка прогноза ${fmtPct(c.mape_avg / 100, 0)} —
+        выше 30%, стоит проверить модели.</li>`);
+    }
+    if (!t.id) items.push(`<li>${esc(c.division)}: нет ни одной задачи оптимизации.</li>`);
+  });
+  const box = document.getElementById('attention-box');
+  const list = document.getElementById('attention');
+  if (items.length) {
+    list.innerHTML = items.map(i => `<li class="flex gap-2"><i class="fas fa-circle text-[6px] mt-1.5 text-amber-500"></i><span>${i}</span></li>`).join('');
+    box.style.display = '';
+  } else {
+    box.style.display = 'none';
+  }
+}
+
+// ------------------------------------------------------------------- load
+function fillGroupSelect(d) {
+  const sel = document.getElementById('group-by');
+  if (sel.options.length) return;
+  const g = d.groupings || {};
+  const add = (key, label) => sel.add(new Option(label, key));
+  add('abc', 'Группа ABC');
+  if ((g.demand_type || []).length) add('demand_type', 'Тип спроса');
+  if ((g.ss_method || []).length) add('ss_method', 'Метод страхового запаса');
+  if ((g.business_line || []).length) add('business_line', 'Бизнес-направление');
+  if ((g.product_group || []).length) add('product_group', 'Товарная группа');
+  sel.value = DASH.groupBy;
+}
+
+async function load() {
+  const url = `/api/dashboard/?group_by=${encodeURIComponent(DASH.groupBy)}&client_share=${DASH.clientShare}`;
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) {
+    document.getElementById('dash-period').textContent = 'Ошибка загрузки (' + res.status + ')';
+    return;
+  }
+  const d = await res.json();
+  DASH.data = d;
+
+  document.getElementById('dash-period').textContent =
+    `Период: ${d.window.start} — ${d.window.end} (${d.window.days} дн) · `
+    + `остатки на ${d.stock_date || '—'} · подразделений с продажами: ${d.divisions.length}`
+    + ` · SKU в справочнике: ${fmtInt(d.sku_total)}`;
+
+  fillGroupSelect(d);
+  renderCards(d);
+  renderComparison(d);
+  renderTrend(d);
+  renderScope(d);
+  renderClients(d);
+  renderAttention(d);
+}
+
+document.getElementById('group-by').addEventListener('change', e => {
+  DASH.groupBy = e.target.value; load();
+});
+document.getElementById('client-share').addEventListener('change', e => {
+  DASH.clientShare = parseFloat(e.target.value); load();
+});
+
+load();
 </script>
 {% endblock %}
