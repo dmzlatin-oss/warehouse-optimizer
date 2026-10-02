@@ -261,7 +261,42 @@ class Command(BaseCommand):
                 total += len(rows)
                 self.stdout.write(f'  {table:48s} {len(rows):>9,}')
 
+        self.resync_sequences(alias)
         self.stdout.write(self.style.SUCCESS(f'Loaded {total:,} rows'))
+
+    def resync_sequences(self, alias):
+        """Advance every serial sequence past the ids that were just inserted.
+
+        Importing rows with explicit primary keys leaves the PostgreSQL sequence
+        at its initial value, so the FIRST new object created after a transfer
+        collides with an existing id (e.g. 'duplicate key value violates unique
+        constraint core_calculationrun_pkey'). Without this, every insert path
+        fails - starting a new optimisation, saving a setting, adding a SKU.
+        """
+        from django.db import connections as _conns
+        db = _conns[alias]
+        moved = []
+        with db.cursor() as cur:
+            cur.execute("""
+                SELECT c.relname
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind = 'S' AND n.nspname = current_schema()
+            """)
+            for (seqname,) in cur.fetchall():
+                table = seqname.rsplit('_id_seq', 1)[0]
+                cur.execute('SELECT to_regclass(%s)', [table])
+                if cur.fetchone()[0] is None:
+                    continue
+                cur.execute(f'SELECT COALESCE(MAX(id), 0) FROM "{table}"')
+                maxid = cur.fetchone()[0] or 0
+                if maxid == 0:
+                    continue
+                # setval(..., maxid, true) -> the next nextval() returns maxid + 1
+                cur.execute('SELECT setval(%s::regclass, %s, true)', [seqname, maxid])
+                moved.append(table)
+        if moved:
+            self.stdout.write(f'  sequences re-synced for {len(moved)} tables')
 
     def _load_orm(self, model, rows, json_columns=()):
         """Insert rows through the ORM, skipping ones that already exist.

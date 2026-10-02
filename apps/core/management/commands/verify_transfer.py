@@ -128,9 +128,42 @@ class Command(BaseCommand):
                         f'  ORPHANS {model._meta.db_table}.{col} -> '
                         f'{related._meta.db_table}: {n:,}'))
 
+        # 4) serial sequences must sit above MAX(id), otherwise the first insert
+        #    after a transfer collides with an existing primary key.
+        self.stdout.write('\nChecking sequence alignment...')
+        seq_problems = []
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT c.relname FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind = 'S' AND n.nspname = current_schema()
+            """)
+            for (seqname,) in cur.fetchall():
+                table = seqname.rsplit('_id_seq', 1)[0]
+                cur.execute('SELECT to_regclass(%s)', [table])
+                if cur.fetchone()[0] is None:
+                    continue
+                cur.execute(f'SELECT COALESCE(MAX(id),0) FROM "{table}"')
+                maxid = cur.fetchone()[0] or 0
+                if maxid == 0:
+                    continue
+                cur.execute(
+                    'SELECT COALESCE(last_value,0) FROM pg_sequences '
+                    'WHERE sequencename = %s', [seqname])
+                row = cur.fetchone()
+                last = row[0] if row else 0
+                if last < maxid:
+                    seq_problems.append((table, maxid, last))
+                    self.stdout.write(self.style.ERROR(
+                        f'  SEQ {table}: max_id={maxid:,} but sequence at {last:,}'
+                        f' -> new records will fail with a duplicate key'))
+        if not seq_problems:
+            self.stdout.write(self.style.SUCCESS('  all sequences are ahead of their data'))
+
         # verdict
-        ok = (not mismatches) and (not missing) and (not orphans) and \
-             (hash_now is None or hash_now == expected_hash)
+        ok = ((not mismatches) and (not missing) and (not orphans)
+              and (not seq_problems)
+              and (hash_now is None or hash_now == expected_hash))
 
         self.stdout.write('\n' + '=' * 62)
         if mismatches:
@@ -143,6 +176,8 @@ class Command(BaseCommand):
             self.stdout.write(self.style.ERROR(f'Empty but expected non-empty: {missing}'))
         if orphans:
             self.stdout.write(self.style.ERROR(f'Broken foreign keys in {len(orphans)} column(s)'))
+        if seq_problems:
+            self.stdout.write(self.style.ERROR(f'Out-of-sync sequences: {len(seq_problems)}'))
         else:
             self.stdout.write(self.style.SUCCESS('No orphaned foreign keys'))
         self.stdout.write('RESULT: ' + ('PASS' if ok else 'FAIL'))
