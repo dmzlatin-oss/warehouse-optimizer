@@ -450,6 +450,8 @@ def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
             'detail': ', '.join(f"{c['division']}: {round(c['coverage_days'])} дн" for c in over),
             'divisions': [c['division'] for c in over], 'count': len(over),
         })
+    # 'high_coverage'/'low_coverage' are division-level checks with no SKU list
+    # behind them; they carry 'divisions' so the client can rely on the shape.
     if under:
         items.append({
             'code': 'low_coverage', 'level': 'danger',
@@ -502,24 +504,36 @@ def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
         no_stock += sum(1 for sku_id in sel.values_list('sku_id', flat=True)
                         if stock_by_sku.get(sku_id, (0.0, None))[0] <= 0)
 
-    def add(code, level, title, count, detail=''):
+    def add(code, level, title, count, detail='', divisions=None):
+        """Every rule returns the same shape.
+
+        The drill-down needs a division to open, so 'divisions' is always present
+        (empty when the rule spans all of them) - a missing key here silently
+        breaks the click handler and blanks the whole page.
+        """
         if count:
             items.append({'code': code, 'level': level, 'title': title,
-                          'count': count, 'detail': detail})
+                          'count': count, 'detail': detail,
+                          'divisions': divisions or []})
 
     add('overstock', 'warn',
         f'Перезапас: остаток > {OVERSTOCK_X:g}× страхового запаса', over_ss,
-        '; '.join(f"{d}: {v['over']}" for d, v in per_div.items() if v['over']))
+        '; '.join(f"{d}: {v['over']}" for d, v in per_div.items() if v['over']),
+        [d for d, v in per_div.items() if v['over']])
     add('understock', 'danger',
         f'Недозапас: остаток < {UNDERSTOCK_X:g}× страхового запаса', under_ss,
-        '; '.join(f"{d}: {v['under']}" for d, v in per_div.items() if v['under']))
+        '; '.join(f"{d}: {v['under']}" for d, v in per_div.items() if v['under']),
+        [d for d, v in per_div.items() if v['under']])
     add('zero_ss', 'info',
         'Нулевой страховой запас у SKU с прогнозом', zero_ss,
-        '; '.join(f"{d}: {v['zero']}" for d, v in per_div.items() if v['zero']))
+        '; '.join(f"{d}: {v['zero']}" for d, v in per_div.items() if v['zero']),
+        [d for d, v in per_div.items() if v['zero']])
     add('dead_stock', 'warn',
-        'Мёртвый запас: есть остаток, нет продаж за период', dead)
+        'Мёртвый запас: есть остаток, нет продаж за период', dead,
+        '', [c['division'] for c in cards])
     add('no_stock', 'danger',
-        'SKU в матрице, но остатка нет', no_stock)
+        'SKU в матрице, но остатка нет', no_stock,
+        '', [d for d in [c['division'] for c in cards] if per_div.get(d)])
 
     return items
 

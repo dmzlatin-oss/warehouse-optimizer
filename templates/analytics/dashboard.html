@@ -308,19 +308,30 @@ function renderAlerts(d){
   if (!d.alerts || !d.alerts.length) { box.style.display='none'; return; }
   const cls = { danger:'text-red-600', warn:'text-amber-600', info:'text-gray-500' };
   const ic  = { danger:'fa-circle-exclamation', warn:'fa-triangle-exclamation', info:'fa-circle-info' };
-  ul.innerHTML = d.alerts.map(a => `
-    <li class="px-4 py-2 flex items-start gap-2 text-xs hover:bg-gray-50 cursor-pointer"
-        data-code="${esc(a.code)}" data-div="${esc(a.divisions[0]||'')}">
-      <i class="fas ${ic[a.level]} ${cls[a.level]} mt-0.5"></i>
+  // Guard every optional field: one missing key here used to raise a TypeError
+  // that left the whole page blank, so a rule must never be able to break it.
+  ul.innerHTML = d.alerts.map(a => {
+    const divs = a.divisions || [];
+    const canDrill = divs.length > 0;
+    return `
+    <li class="px-4 py-2 flex items-start gap-2 text-xs hover:bg-gray-50 ${canDrill ? 'cursor-pointer' : ''}"
+        data-code="${esc(a.code)}" data-div="${esc(divs[0] || '')}" data-n="${divs.length}">
+      <i class="fas ${ic[a.level] || 'fa-circle-info'} ${cls[a.level] || 'text-gray-500'} mt-0.5"></i>
       <div class="flex-1">
-        <span class="${cls[a.level]} font-medium">${esc(a.title)}</span>
-        <span class="ml-2 text-gray-400">${esc(a.detail||'')}</span>
+        <span class="${cls[a.level] || 'text-gray-500'} font-medium">${esc(a.title)}</span>
+        <span class="ml-2 text-gray-400">${esc(a.detail || '')}</span>
       </div>
-      <span class="${cls[a.level]} font-semibold">${fmtInt(a.count)}</span>
-      <i class="fas fa-chevron-right text-gray-300 mt-0.5"></i>
-    </li>`).join('');
+      <span class="${cls[a.level] || 'text-gray-500'} font-semibold">${fmtInt(a.count)}</span>
+      ${canDrill
+        ? '<i class="fas fa-chevron-right text-gray-300 mt-0.5"></i>'
+        : '<i class="fas fa-minus text-gray-200 mt-0.5" title="список SKU недоступен"></i>'}
+    </li>`;
+  }).join('');
   ul.querySelectorAll('li').forEach(li => {
-    li.onclick = () => openDrill(li.dataset.code, li.dataset.div);
+    li.onclick = () => {
+      if (Number(li.dataset.n) === 0) return;   // nothing to list
+      openDrill(li.dataset.code, li.dataset.div);
+    };
   });
   box.style.display = '';
 }
@@ -620,14 +631,14 @@ function renderClients(d){
 
 // ------------------------------------------------------------------ drill
 async function openDrill(code, division){
-  if (!division) division = DASH_DIVS[0] || DATA.divisions[0];
+  if (!division) division = DASH_DIVS[0] || (DATA.divisions[0] || '');
   const box = document.getElementById('drill');
   const params = new URLSearchParams({ code, division, period: F.period });
   if (F.from) { params.set('from', F.from); params.set('to', F.to); params.set('period','custom'); }
   if (F.groups) params.set('groups', F.groups.join(','));
   const res = await fetch('/api/alerts/sku/?' + params.toString(), { credentials:'same-origin' });
   const d = await res.json();
-  const title = (DATA.alerts.find(a=>a.code===code) || {}).title || code;
+  const title = ((DATA.alerts || []).find(a=>a.code===code) || {}).title || code;
   document.getElementById('drill-title').textContent = title;
   document.getElementById('drill-sub').textContent =
     `${division} · найдено ${fmtInt(d.total)} SKU` + (d.total > d.rows.length ? `, показаны первые ${d.rows.length}` : '');
@@ -671,14 +682,23 @@ async function load(){
     `Период: ${d.window.start} — ${d.window.end} · остатки на ${d.stock_date || '—'} · `
     + `подразделений: ${d.divisions.length} из ${d.divisions_all.length} · SKU: ${fmtInt(d.sku_total)}`;
 
-  renderFilters(d);
-  renderAlerts(d);
-  renderDivisions(d);
-  renderComparison(d);
-  renderTrend(d);
-  renderScope(d);
-  renderGrid(d);
-  renderClients(d);
+  // Each block renders independently: if one throws the others still appear and
+  // the broken one says so, instead of the page going completely empty.
+  const blocks = [
+    ['filters', renderFilters], ['alerts', renderAlerts], ['divisions', renderDivisions],
+    ['comparison', renderComparison], ['trend', renderTrend], ['scope', renderScope],
+    ['groups', renderGrid], ['clients', renderClients],
+  ];
+  blocks.forEach(([name, fn]) => {
+    try { fn(d); }
+    catch (e) {
+      console.error('dashboard block "' + name + '" failed:', e);
+      const note = document.createElement('div');
+      note.className = 'bg-red-50 border border-red-200 text-red-700 rounded p-2 mb-3 text-xs';
+      note.textContent = 'Блок «' + name + '» не отобразился: ' + e.message;
+      document.querySelector('#dash-period').after(note);
+    }
+  });
 }
 
 // --------------------------------------------------------------- controls
