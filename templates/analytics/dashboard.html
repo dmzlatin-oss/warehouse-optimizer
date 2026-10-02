@@ -3,42 +3,109 @@
 {% block title %}Дашборд — Оптимизация складов{% endblock %}
 
 {% block content %}
-<div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <div>
         <h1 class="text-2xl font-bold">Дашборд</h1>
         <p class="text-xs text-gray-500 mt-1" id="dash-period">Загрузка…</p>
     </div>
     <div class="flex items-center gap-2 text-xs">
-        <label class="text-gray-600">Доля клиента в канале:</label>
-        <select id="client-share" class="border rounded px-2 py-1">
-            <option value="0.01">&gt; 1%</option>
-            <option value="0.02">&gt; 2%</option>
-            <option value="0.03">&gt; 3%</option>
-            <option value="0.05" selected>&gt; 5%</option>
-            <option value="0.10">&gt; 10%</option>
-        </select>
-        <label class="text-gray-600 ml-3">Разрез:</label>
-        <select id="group-by" class="border rounded px-2 py-1"></select>
+        <button id="btn-filters" class="px-2 py-1 border rounded bg-white hover:bg-gray-50">
+            <i class="fas fa-filter mr-1"></i>Фильтры <span id="filter-badge" class="hidden ml-1 px-1.5 rounded bg-blue-100 text-blue-800"></span>
+        </button>
+        <button id="btn-reset" class="px-2 py-1 border rounded bg-white hover:bg-gray-50" title="Сбросить всё">
+            <i class="fas fa-times"></i>
+        </button>
     </div>
 </div>
 
-<!-- ============================ ПОДРАЗДЕЛЕНИЯ ============================ -->
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6" id="cards"></div>
+<!-- ============================== ФИЛЬТРЫ =============================== -->
+<div id="filters" class="hidden bg-white rounded-lg shadow p-4 mb-4">
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-2">Период</label>
+            <div id="period-opts" class="flex flex-wrap gap-1.5"></div>
+            <div class="mt-2 flex gap-1.5 items-center">
+                <input type="date" id="from-date" class="border rounded px-2 py-1 text-xs">
+                <span class="text-gray-400">—</span>
+                <input type="date" id="to-date" class="border rounded px-2 py-1 text-xs">
+                <button id="apply-custom" class="px-2 py-1 border rounded text-xs hover:bg-gray-50">Применить</button>
+            </div>
+            <p class="text-[11px] text-gray-400 mt-1">Период применяется сразу ко всем подразделениям.</p>
+        </div>
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-2">
+                Подразделения <span id="div-count" class="text-gray-400"></span>
+            </label>
+            <div id="div-list" class="max-h-40 overflow-y-auto border rounded p-2 space-y-0.5"></div>
+            <div class="mt-1.5 flex gap-2 text-xs">
+                <button data-all="div" class="text-blue-600 hover:underline">выбрать все</button>
+                <button data-none="div" class="text-gray-500 hover:underline">снять все</button>
+            </div>
+        </div>
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-2">
+                Номенклатурные группы <span id="grp-count" class="text-gray-400"></span>
+            </label>
+            <div id="grp-list" class="max-h-40 overflow-y-auto border rounded p-2 space-y-0.5"></div>
+            <div class="mt-1.5 flex gap-2 text-xs">
+                <button data-all="grp" class="text-blue-600 hover:underline">выбрать все</button>
+                <button data-none="grp" class="text-gray-500 hover:underline">снять все</button>
+            </div>
+        </div>
+    </div>
+    <div class="mt-3 pt-3 border-t flex items-center justify-between">
+        <div class="flex items-center gap-2 text-xs">
+            <label class="text-gray-600">Доля клиента в канале:</label>
+            <select id="client-share" class="border rounded px-2 py-1">
+                <option value="0.01">&gt; 1%</option>
+                <option value="0.02">&gt; 2%</option>
+                <option value="0.03">&gt; 3%</option>
+                <option value="0.05" selected>&gt; 5%</option>
+                <option value="0.10">&gt; 10%</option>
+            </select>
+            <label class="text-gray-600 ml-3">Разрез запаса:</label>
+            <select id="group-by" class="border rounded px-2 py-1"></select>
+        </div>
+        <div class="text-xs text-gray-400" id="filter-summary"></div>
+    </div>
+</div>
 
-<!-- ======================= СРАВНЕНИЕ ПОДРАЗДЕЛЕНИЙ ======================= -->
-<div class="bg-white rounded-lg shadow mb-6">
-    <div class="px-4 py-3 border-b flex items-center justify-between">
-        <h2 class="font-semibold">Сравнение подразделений</h2>
-        <span class="text-xs text-gray-400">метрики за выбранный период</span>
+<!-- ======================= ПРЕДУПРЕЖДЕНИЯ (ПРАВИЛА) ===================== -->
+<div id="alerts-box" class="bg-white rounded-lg shadow mb-4" style="display:none">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between">
+        <h2 class="font-semibold text-sm">
+            <i class="fas fa-triangle-exclamation mr-1 text-amber-500"></i>Требует внимания
+        </h2>
+        <span class="text-xs text-gray-400">проверки по фиксированным порогам</span>
     </div>
-    <div class="overflow-x-auto">
-        <table class="w-full text-xs" id="cmp-table"></table>
+    <ul class="divide-y divide-gray-100" id="alerts"></ul>
+</div>
+
+<!-- ======================= ПЛИТКИ / ТАБЛИЦА ПОДРАЗДЕЛЕНИЙ ============== -->
+<div class="mb-4">
+    <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm">Подразделения</h2>
+        <div id="div-view-switch" class="hidden flex gap-1 text-xs">
+            <button data-view="cards" class="px-2 py-1 rounded bg-gray-800 text-white">Плитки</button>
+            <button data-view="table" class="px-2 py-1 rounded bg-white border">Таблица</button>
+        </div>
     </div>
+    <div id="div-cards" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></div>
+    <div id="div-table" class="bg-white rounded-lg shadow overflow-x-auto" style="display:none"></div>
+</div>
+
+<!-- ============================= СРАВНЕНИЕ ============================== -->
+<div class="bg-white rounded-lg shadow mb-4">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between">
+        <h2 class="font-semibold text-sm">Сравнение подразделений</h2>
+        <span class="text-xs text-gray-400">клик по заголовку — сортировка</span>
+    </div>
+    <div class="overflow-x-auto"><table class="w-full text-xs" id="cmp-table"></table></div>
     <div class="px-4 py-2 border-t text-xs text-gray-500" id="cmp-note"></div>
 </div>
 
-<!-- ============================== ГРАФИКИ =============================== -->
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+<!-- ============================== ГРАФИКИ ============================== -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
     <div class="bg-white rounded-lg shadow p-4">
         <h3 class="font-semibold text-sm mb-3">Продажи по месяцам</h3>
         <div style="position:relative;height:280px;width:100%">
@@ -46,25 +113,41 @@
         </div>
     </div>
     <div class="bg-white rounded-lg shadow p-4">
-        <h3 class="font-semibold text-sm mb-1" id="scope-title">Структура запаса</h3>
+        <h3 class="font-semibold text-sm mb-1" id="scope-title">Страховой запас</h3>
         <p class="text-xs text-gray-400 mb-3" id="scope-sub"></p>
         <div id="scope-bars" class="space-y-2" style="max-height:280px;overflow-y:auto"></div>
     </div>
 </div>
 
-<!-- ====================== НОРМАТИВЫ В РАЗРЕЗЕ ГРУПП ===================== -->
-<div class="bg-white rounded-lg shadow mb-6">
-    <div class="px-4 py-3 border-b">
-        <h2 class="font-semibold">Нормативы в разрезе групп</h2>
-        <p class="text-xs text-gray-400 mt-0.5" id="scope-table-sub"></p>
+<!-- ====================== НОРМАТИВЫ В РАЗРЕЗЕ ГРУПП ==================== -->
+<div class="bg-white rounded-lg shadow mb-4">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between">
+        <h2 class="font-semibold text-sm">Нормативы по группам</h2>
+        <span class="text-xs text-gray-400" id="scope-table-sub"></span>
     </div>
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-0" id="scope-tables"></div>
+    <div class="grid grid-cols-1 xl:grid-cols-2" id="scope-tables"></div>
 </div>
 
-<!-- ============================== КЛИЕНТЫ =============================== -->
-<div class="bg-white rounded-lg shadow mb-6">
-    <div class="px-4 py-3 border-b">
-        <h2 class="font-semibold">Клиенты по каналам сбыта</h2>
+<!-- ================== НОМЕНКЛАТУРНЫЕ ГРУППЫ × ПОДРАЗДЕЛЕНИЯ ========= -->
+<div class="bg-white rounded-lg shadow mb-4">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between">
+        <h2 class="font-semibold text-sm">Номенклатурные группы × подразделения</h2>
+        <div class="text-xs flex items-center gap-3">
+            <span class="text-red-600">■ перезапас</span>
+            <span class="text-amber-600">■ недозапас</span>
+            <span class="text-gray-400">■ нет нормативов</span>
+        </div>
+    </div>
+    <div class="overflow-x-auto" id="grid-table" style="max-height:520px;overflow-y:auto"></div>
+    <div class="px-4 py-2 border-t text-xs text-gray-400">
+        Цвет = остаток группы относительно страхового запаса (&gt;5× — перезапас, &lt;0,2× — недозапас).
+    </div>
+</div>
+
+<!-- ============================== КЛИЕНТЫ ============================== -->
+<div class="bg-white rounded-lg shadow mb-8">
+    <div class="px-4 py-2.5 border-b">
+        <h2 class="font-semibold text-sm">Клиенты по каналам сбыта</h2>
         <p class="text-xs text-gray-400 mt-0.5">
             Клиенты с долей выше порога в своём канале. Строка «Прочие» — всё, что ниже порога.
         </p>
@@ -72,379 +155,563 @@
     <div class="divide-y divide-gray-100" id="clients"></div>
 </div>
 
-<!-- =================== ТРЕБУЕТ ВНИМАНИЯ / БЛОКЕРЫ ==================== -->
-<div class="bg-white rounded-lg shadow mb-8" id="attention-box" style="display:none">
-    <div class="px-4 py-3 border-b">
-        <h2 class="font-semibold text-amber-700">
-            <i class="fas fa-triangle-exclamation mr-1"></i>Требует внимания
-        </h2>
+<!-- ====================== ДРАЛЛДАУН ПО ПРАВИЛУ ====================== -->
+<div id="drill" class="hidden bg-white rounded-lg shadow mb-8">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between">
+        <h2 class="font-semibold text-sm" id="drill-title"></h2>
+        <button id="drill-close" class="text-gray-400 hover:text-gray-700"><i class="fas fa-times"></i></button>
     </div>
-    <ul class="px-4 py-3 space-y-1.5 text-xs" id="attention"></ul>
+    <div class="px-4 py-2 text-xs text-gray-500 border-b" id="drill-sub"></div>
+    <div class="overflow-x-auto" id="drill-table" style="max-height:480px;overflow-y:auto"></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-const DASH = { data: null, trendChart: null, groupBy: 'abc', clientShare: 0.05 };
+const F = {
+  period: '12', from: null, to: null,
+  divisions: null, groups: null,      // null = all selected
+  clientShare: 0.05, groupBy: 'abc',
+  divView: 'auto',
+};
+let DATA = null, trendChart = null, cmpSort = { key: 'coverage_days', dir: -1 };
 
 const NF = new Intl.NumberFormat('ru-RU');
-const NF1 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 1});
-const NF2 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const NF1 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:1, maximumFractionDigits:1});
+const NF2 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2});
 
-function fmtInt(v) { return (v === null || v === undefined) ? '—' : NF.format(Math.round(v)); }
-function fmt1(v)   { return (v === null || v === undefined) ? '—' : NF1.format(v); }
-function fmt2(v)   { return (v === null || v === undefined) ? '—' : NF2.format(v); }
-function fmtPct(v, d) {
-  if (v === null || v === undefined) return '—';
-  return (v * 100).toFixed(d === undefined ? 1 : d) + '%';
-}
-function fmtMoney(v) {
-  if (v === null || v === undefined) return '—';
+function fmtInt(v){ return (v===null||v===undefined||v==='') ? '—' : NF.format(Math.round(v)); }
+function fmt1(v){ return (v===null||v===undefined) ? '—' : NF1.format(v); }
+function fmt2(v){ return (v===null||v===undefined) ? '—' : NF2.format(v); }
+function fmtPct(v,d){ return (v===null||v===undefined) ? '—' : (v*100).toFixed(d===undefined?1:d)+'%'; }
+function fmtMoney(v){
+  if (v===null||v===undefined) return '—';
   const a = Math.abs(v);
-  if (a >= 1e9) return NF2.format(v / 1e9) + ' млрд';
-  if (a >= 1e6) return NF1.format(v / 1e6) + ' млн';
-  if (a >= 1e3) return NF1.format(v / 1e3) + ' тыс';
+  if (a>=1e9) return NF2.format(v/1e9)+' млрд';
+  if (a>=1e6) return NF1.format(v/1e6)+' млн';
+  if (a>=1e3) return NF1.format(v/1e3)+' тыс';
   return NF.format(v);
 }
-/** '—' rather than '0' when the backend reported "no data". */
-function nz(v, f) { return (v === null || v === undefined) ? '—' : f(v); }
-function esc(s) {
-  return String(s === null || s === undefined ? '' : s)
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-function unitChips(obj, fmt) {
-  const keys = Object.keys(obj || {});
+/** '—' instead of '0' when the backend said "no data". */
+function nz(v,f){ return (v===null||v===undefined) ? '—' : f(v); }
+
+function unitChips(obj, fmt){
+  const keys = Object.keys(obj||{});
   if (!keys.length) return '<span class="text-gray-300">—</span>';
-  return keys.map(k => {
-    const v = obj[k];
-    return `<span class="inline-block mr-2 whitespace-nowrap"><span class="text-gray-400">${esc(k)}</span>
-      <span class="font-medium">${fmt(v)}</span></span>`;
-  }).join('');
+  return keys.map(k => `<span class="inline-block mr-2.5 whitespace-nowrap">
+      <span class="text-gray-400">${esc(k)}</span>
+      <span class="font-medium">${fmt(obj[k])}</span></span>`).join('');
 }
 
-// ------------------------------------------------------------------ cards
-function renderCards(d) {
-  const box = document.getElementById('cards');
-  box.innerHTML = d.cards.map(c => {
-    const t = c.task || {};
-    const warn = !t.standards_ready;
-    const pending = t.pending_task_id
-      ? `<div class="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-           Есть более свежая задача <a href="/assortment/${t.pending_task_id}/" class="underline">№${t.pending_task_id}</a>,
-           но нормативы по ней не рассчитаны
-         </div>` : '';
-    const taskLine = t.id
-      ? `<div class="mt-2 text-xs text-gray-500">
-           Задача <a href="/assortment/${t.id}/" class="text-blue-600 hover:underline">№${t.id}</a>
-           · ${esc(t.period)} · ${esc(t.criterion || '')}
-         </div>` : '<div class="mt-2 text-xs text-gray-400">Нет задач оптимизации</div>';
+// ------------------------------------------------------------- filter panel
+function renderFilters(d){
+  const p = document.getElementById('period-opts');
+  if (!p.dataset.ready) {
+    p.dataset.ready = '1';
+    d.period_choices.forEach(c => {
+      const b = document.createElement('button');
+      b.dataset.value = c.value;
+      b.className = 'px-2 py-1 border rounded text-xs';
+      b.textContent = c.label;
+      b.title = c.available ? `с ${c.from}` : 'нет данных за такой период';
+      if (!c.available) { b.disabled = true; b.className += ' opacity-40 cursor-not-allowed'; }
+      b.onclick = () => { F.period = c.value; F.from = null; F.to = null; load(); };
+      p.appendChild(b);
+    });
+  }
+  p.querySelectorAll('button').forEach(b => {
+    const on = b.dataset.value === F.period;
+    b.className = 'px-2 py-1 border rounded text-xs ' + (on ? 'bg-gray-800 text-white' : 'bg-white hover:bg-gray-50');
+  });
 
-    return `
-    <div class="bg-white rounded-lg shadow p-4">
-      <div class="flex items-start justify-between gap-2">
-        <h2 class="font-semibold">${esc(c.division)}</h2>
-        <span class="text-xs px-2 py-0.5 rounded ${warn ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}">
-          ${warn ? 'нормативы не рассчитаны' : 'нормативы рассчитаны'}
-        </span>
-      </div>
-      ${taskLine}
-      ${pending}
-      <div class="grid grid-cols-2 gap-3 mt-3 text-sm">
-        <div><div class="text-xs text-gray-500">Покрытие матрицы</div>
-             <div class="font-semibold">${nz(c.matrix_share, v => fmtPct(v, 0))}
-               <span class="text-gray-400 font-normal text-xs">(${fmtInt(c.in_matrix)} из ${fmtInt(c.total_skus)})</span></div></div>
-        <div><div class="text-xs text-gray-500">Покрытие в днях</div>
-             <div class="font-semibold">${nz(c.coverage_days, v => fmtInt(v) + ' дн')}</div></div>
-        <div><div class="text-xs text-gray-500">Оборачиваемость</div>
-             <div class="font-semibold">${nz(c.turnover, v => fmt2(v) + '×')}</div></div>
-        <div><div class="text-xs text-gray-500">Доля новинок</div>
-             <div class="font-semibold">${nz(c.is_new_share, v => fmtPct(v, 0))}</div></div>
-      </div>
-      <div class="mt-3 pt-3 border-t text-xs space-y-1">
-        <div><span class="text-gray-500">Выручка / прибыль:</span>
-             <span class="font-medium">${fmtMoney(c.revenue)}</span> /
-             <span class="font-medium">${fmtMoney(c.profit)}</span> ₽</div>
-        <div><span class="text-gray-500">Продажи, 12 мес:</span> ${unitChips(c.qty_by_unit, fmtInt)}</div>
-        <div><span class="text-gray-500">Остаток на ${esc(d.stock_date || '—')}:</span> ${unitChips(c.stock_by_unit, fmtInt)}</div>
-        <div><span class="text-gray-500">Страховой запас:</span>
-             ${c.ss_by_unit && Object.keys(c.ss_by_unit).length ? unitChips(c.ss_by_unit, fmtInt)
-                : '<span class="text-gray-300">—</span>'}
-             <span class="text-gray-400">· точка заказа ${fmtInt(c.reorder_point)} · максимум ${fmtInt(c.max_stock)}</span></div>
-        <div><span class="text-gray-500">Средний MAPE прогноза:</span>
-             ${nz(c.mape_avg, v => fmtPct(v / 100, 1))}</div>
-      </div>
-    </div>`;
-  }).join('');
+  if (d.data_range) {
+    document.getElementById('from-date').min = d.data_range.first;
+    document.getElementById('from-date').max = d.data_range.last;
+    document.getElementById('to-date').min = d.data_range.first;
+    document.getElementById('to-date').max = d.data_range.last;
+    if (!F.from) document.getElementById('from-date').value = d.window.start;
+    if (!F.to) document.getElementById('to-date').value = d.window.end;
+  }
+
+  const dl = document.getElementById('div-list');
+  if (!dl.dataset.ready) {
+    dl.dataset.ready = '1';
+    d.divisions_all.forEach(x => {
+      const l = document.createElement('label');
+      l.className = 'flex items-center gap-1.5 text-xs cursor-pointer';
+      l.innerHTML = `<input type="checkbox" value="${esc(x)}"> <span>${esc(x)}</span>`;
+      l.querySelector('input').onchange = () => { readChecks('div'); };
+      dl.appendChild(l);
+    });
+    const gl = document.getElementById('grp-list');
+    gl.dataset.ready = '1';
+    d.groups_all.forEach(x => {
+      const l = document.createElement('label');
+      l.className = 'flex items-center gap-1.5 text-xs cursor-pointer';
+      l.innerHTML = `<input type="checkbox" value="${esc(x)}"> <span>${esc(x)}</span>`;
+      l.querySelector('input').onchange = () => { readChecks('grp'); };
+      gl.appendChild(l);
+    });
+  }
+  syncChecks('div', d.divisions_all, F.divisions);
+  syncChecks('grp', d.groups_all, F.groups);
+  document.getElementById('div-count').textContent = `${d.divisions.length} из ${d.divisions_all.length}`;
+  document.getElementById('grp-count').textContent = `${d.groups.length} из ${d.groups_all.length}`;
+
+  const parts = [];
+  if (F.period === 'custom') parts.push(`период ${F.from} — ${F.to}`);
+  else parts.push(`период ${F.period} мес.`);
+  if (F.divisions) parts.push(`подразделений: ${F.divisions.length}`);
+  if (F.groups) parts.push(`групп: ${F.groups.length}`);
+  document.getElementById('filter-summary').textContent = parts.join(' · ');
+
+  const badge = document.getElementById('filter-badge');
+  const n = (F.divisions ? 1 : 0) + (F.groups ? 1 : 0) + (F.period !== '12' || F.from ? 1 : 0);
+  badge.textContent = n; badge.className = n ? 'ml-1 px-1.5 rounded bg-blue-100 text-blue-800' : 'hidden';
+
+  // Only offer a cut that has data behind it, otherwise the panel below is blank
+  // and looks broken. abc is always present: the dashboard falls back to it.
+  const gs = document.getElementById('group-by');
+  if (!gs.options.length) {
+    const g = DATA.groupings || {};
+    const labels = DATA.group_labels || {};
+    Object.keys(labels).forEach(k => {
+      if (k === 'all') return;
+      if (!g[k]) return;
+      gs.add(new Option(labels[k], k));
+    });
+    if (!gs.options.length) gs.add(new Option(labels.abc || 'Группа ABC', 'abc'));
+    gs.value = [...gs.options].some(o => o.value === F.groupBy) ? F.groupBy : gs.options[0].value;
+    F.groupBy = gs.value;
+  }
 }
 
-// ------------------------------------------------------- comparison table
-function renderComparison(d) {
-  const head = `<thead class="bg-gray-50"><tr>
-      <th class="px-3 py-2 text-left">Подразделение</th>
-      <th class="px-3 py-2 text-right">Матрица</th>
-      <th class="px-3 py-2 text-right">SKU в матрице</th>
-      <th class="px-3 py-2 text-right">Выручка, ₽</th>
-      <th class="px-3 py-2 text-right">Прибыль, ₽</th>
-      <th class="px-3 py-2 text-right">Продажи, шт.</th>
-      <th class="px-3 py-2 text-right">Остаток</th>
-      <th class="px-3 py-2 text-right">Покрытие, дн</th>
-      <th class="px-3 py-2 text-right">Оборот</th>
-      <th class="px-3 py-2 text-right">Новинки</th>
-      <th class="px-3 py-2 text-right">MAPE</th>
-      <th class="px-3 py-2 text-center">Нормативы</th>
-    </tr></thead>`;
+function syncChecks(key, all, sel){
+  const box = document.getElementById(key === 'div' ? 'div-list' : 'grp-list');
+  box.querySelectorAll('input').forEach(i => { i.checked = !sel || sel.includes(i.value); });
+}
+function readChecks(key){
+  const box = document.getElementById(key === 'div' ? 'div-list' : 'grp-list');
+  const checked = [...box.querySelectorAll('input:checked')].map(i => i.value);
+  const all = [...box.querySelectorAll('input')].map(i => i.value);
+  // all ticked == no filter, so the UI stays simple and "select all" stays cheap
+  if (key === 'div') F.divisions = (checked.length === all.length) ? null : checked;
+  else F.groups = (checked.length === all.length) ? null : checked;
+  load();
+}
 
-  const rows = d.comparison.map(r => {
-    // worst / best coverage for quick visual scanning
-    const covs = d.comparison.map(x => x.coverage_days).filter(v => v !== null && v !== undefined);
-    const maxCov = covs.length ? Math.max(...covs) : null;
-    const covCls = (maxCov && r.coverage_days === maxCov) ? 'text-red-600 font-semibold' : '';
-    return `<tr class="border-t hover:bg-gray-50">
-      <td class="px-3 py-2 font-medium">${esc(r.division)}</td>
-      <td class="px-3 py-2 text-right">${nz(r.matrix_share, v => fmtPct(v, 0))}</td>
-      <td class="px-3 py-2 text-right">${fmtInt(r.in_matrix)} <span class="text-gray-400">/ ${fmtInt(r.total_skus)}</span></td>
-      <td class="px-3 py-2 text-right">${fmtMoney(r.revenue)}</td>
-      <td class="px-3 py-2 text-right">${fmtMoney(r.profit)}</td>
-      <td class="px-3 py-2 text-right">${fmtInt(r.qty_total)}</td>
-      <td class="px-3 py-2 text-right">${fmtInt(r.stock_total)}</td>
-      <td class="px-3 py-2 text-right ${covCls}">${nz(r.coverage_days, fmtInt)}</td>
-      <td class="px-3 py-2 text-right">${nz(r.turnover, v => fmt2(v) + '×')}</td>
-      <td class="px-3 py-2 text-right">${nz(r.is_new_share, v => fmtPct(v, 0))}</td>
-      <td class="px-3 py-2 text-right">${nz(r.mape_avg, v => fmtPct(v / 100, 0))}</td>
-      <td class="px-3 py-2 text-center">${r.standards_ready
-          ? '<i class="fas fa-check text-green-600"></i>'
-          : '<i class="fas fa-exclamation-triangle text-amber-500" title="нормативы не рассчитаны"></i>'}</td>
-    </tr>`;
-  }).join('');
+// --------------------------------------------------------------- alerts
+function renderAlerts(d){
+  const box = document.getElementById('alerts-box'), ul = document.getElementById('alerts');
+  if (!d.alerts || !d.alerts.length) { box.style.display='none'; return; }
+  const cls = { danger:'text-red-600', warn:'text-amber-600', info:'text-gray-500' };
+  const ic  = { danger:'fa-circle-exclamation', warn:'fa-triangle-exclamation', info:'fa-circle-info' };
+  ul.innerHTML = d.alerts.map(a => `
+    <li class="px-4 py-2 flex items-start gap-2 text-xs hover:bg-gray-50 cursor-pointer"
+        data-code="${esc(a.code)}" data-div="${esc(a.divisions[0]||'')}">
+      <i class="fas ${ic[a.level]} ${cls[a.level]} mt-0.5"></i>
+      <div class="flex-1">
+        <span class="${cls[a.level]} font-medium">${esc(a.title)}</span>
+        <span class="ml-2 text-gray-400">${esc(a.detail||'')}</span>
+      </div>
+      <span class="${cls[a.level]} font-semibold">${fmtInt(a.count)}</span>
+      <i class="fas fa-chevron-right text-gray-300 mt-0.5"></i>
+    </li>`).join('');
+  ul.querySelectorAll('li').forEach(li => {
+    li.onclick = () => openDrill(li.dataset.code, li.dataset.div);
+  });
+  box.style.display = '';
+}
 
-  document.getElementById('cmp-table').innerHTML = head + `<tbody>${rows}</tbody>`;
+// ------------------------------------------------------- divisions: cards/table
+function renderDivisions(d){
+  const cardsEl = document.getElementById('div-cards');
+  const tableEl = document.getElementById('div-table');
+  const n = d.divisions.length;
+  // More than six divisions and a card wall stops being readable: switch to a
+  // compact table automatically, keeping the choice manual.
+  const view = F.divView === 'auto' ? (n > 6 ? 'table' : 'cards') : F.divView;
+  const sw = document.getElementById('div-view-switch');
+  sw.classList.toggle('hidden', n < 2);
+  sw.classList.toggle('flex', n >= 2);
+  sw.querySelectorAll('button').forEach(b => {
+    b.className = 'px-2 py-1 rounded ' + (b.dataset.view === view ? 'bg-gray-800 text-white' : 'bg-white border');
+  });
 
-  // best/worst deltas so the "comparison" actually says something
+  if (!n) {
+    cardsEl.innerHTML = '<div class="bg-white rounded-lg shadow p-6 text-sm text-gray-400">Подразделения не выбраны</div>';
+    tableEl.style.display = 'none';
+    return;
+  }
+
+  if (view === 'cards') {
+    cardsEl.style.display = ''; tableEl.style.display = 'none';
+    cardsEl.innerHTML = d.cards.map(c => cardHtml(c, d)).join('');
+  } else {
+    cardsEl.style.display = 'none'; tableEl.style.display = '';
+    tableEl.innerHTML = `<table class="w-full text-xs">
+      <thead class="bg-gray-50"><tr>
+        <th class="px-3 py-2 text-left">Подразделение</th>
+        <th class="px-3 py-2 text-right">Матрица</th>
+        <th class="px-3 py-2 text-right">Выручка, ₽</th>
+        <th class="px-3 py-2 text-right">Продажи</th>
+        <th class="px-3 py-2 text-right">Остаток</th>
+        <th class="px-3 py-2 text-right">Покрытие, дн</th>
+        <th class="px-3 py-2 text-right">Оборот</th>
+        <th class="px-3 py-2 text-right">SS</th>
+        <th class="px-3 py-2 text-right">Нормативы</th>
+      </tr></thead><tbody>` +
+      d.cards.map(c => `<tr class="border-t hover:bg-gray-50">
+        <td class="px-3 py-2 font-medium">${esc(c.division)}</td>
+        <td class="px-3 py-2 text-right">${nz(c.matrix_share, v=>fmtPct(v,0))}</td>
+        <td class="px-3 py-2 text-right">${fmtMoney(c.revenue)}</td>
+        <td class="px-3 py-2 text-right">${fmtInt(c.qty_total)}</td>
+        <td class="px-3 py-2 text-right">${fmtInt(c.stock_total)}</td>
+        <td class="px-3 py-2 text-right">${nz(c.coverage_days, fmtInt)}</td>
+        <td class="px-3 py-2 text-right">${nz(c.turnover, v=>fmt2(v)+'×')}</td>
+        <td class="px-3 py-2 text-right">${c.task.standards_ready ? fmtInt(c.safety_stock) : '—'}</td>
+        <td class="px-3 py-2 text-right">${c.task.standards_ready
+            ? '<span class="text-gray-400">' + esc((c.task.criterion||'')) + '</span>'
+            : '<span class="text-gray-400">—</span>'}</td>
+      </tr>`).join('') + '</tbody></table>';
+  }
+}
+
+function cardHtml(c, d){
+  const t = c.task || {};
+  const ready = t.standards_ready;
+  return `
+  <div class="bg-white rounded-lg shadow p-4">
+    <div class="flex items-start justify-between gap-2">
+      <h2 class="font-semibold">${esc(c.division)}</h2>
+      <span class="text-xs px-2 py-0.5 rounded ${ready ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-500'}">
+        ${ready ? 'нормативы: ' + esc((t.criterion || '')) : 'нет данных'}
+      </span>
+    </div>
+    <div class="grid grid-cols-2 gap-3 mt-3 text-sm">
+      <div><div class="text-xs text-gray-500">Покрытие матрицы</div>
+        <div class="font-semibold">${nz(c.matrix_share,v=>fmtPct(v,0))}
+          <span class="text-gray-400 font-normal text-xs">(${fmtInt(c.in_matrix)}/${fmtInt(c.total_skus)})</span></div></div>
+      <div><div class="text-xs text-gray-500">Покрытие в днях</div>
+        <div class="font-semibold">${nz(c.coverage_days,v=>fmtInt(v)+' дн')}</div></div>
+      <div><div class="text-xs text-gray-500">Оборачиваемость</div>
+        <div class="font-semibold">${nz(c.turnover,v=>fmt2(v)+'×')}</div></div>
+      <div><div class="text-xs text-gray-500">Доля новинок</div>
+        <div class="font-semibold">${nz(c.is_new_share,v=>fmtPct(v,0))}</div></div>
+    </div>
+    <div class="mt-3 pt-3 border-t text-xs space-y-1">
+      <div><span class="text-gray-500">Выручка / прибыль:</span> ${fmtMoney(c.revenue)} / ${fmtMoney(c.profit)} ₽</div>
+      <div><span class="text-gray-500">Продажи:</span> ${unitChips(c.qty_by_unit, fmtInt)}</div>
+      <div><span class="text-gray-500">Остаток на ${esc(d.stock_date||'—')}:</span> ${unitChips(c.stock_by_unit, fmtInt)}</div>
+      <div><span class="text-gray-500">Страховой запас:</span>
+        ${ready ? unitChips(c.ss_by_unit, fmtInt) : '<span class="text-gray-300">—</span>'}
+        ${ready ? `<span class="text-gray-400">· точка заказа ${fmtInt(c.reorder_point)} · макс ${fmtInt(c.max_stock)}</span>` : ''}</div>
+      <div><span class="text-gray-500">Ошибка прогноза (MAPE):</span> ${nz(c.mape_avg,v=>fmtPct(v/100,1))}</div>
+    </div>
+  </div>`;
+}
+
+// ------------------------------------------------------------- comparison
+const CMP_COLS = [
+  { key:'division',        label:'Подразделение',      type:'t' },
+  { key:'matrix_share',    label:'Матрица',            type:'p' },
+  { key:'revenue',         label:'Выручка, ₽',         type:'m' },
+  { key:'profit',          label:'Прибыль, ₽',         type:'m' },
+  { key:'qty_total',       label:'Продажи',            type:'n' },
+  { key:'stock_total',     label:'Остаток',            type:'n' },
+  { key:'coverage_days',   label:'Покрытие, дн',       type:'n' },
+  { key:'turnover',        label:'Оборот',            type:'f' },
+  { key:'mape_avg',        label:'MAPE',               type:'p2' },
+  { key:'is_new_share',    label:'Новинки',            type:'p' },
+  { key:'standards_ready', label:'Нормативы',          type:'b' },
+];
+
+function renderComparison(d){
+  const rows = [...d.comparison].sort((a,b) => {
+    const c = CMP_COLS.find(x => x.key === cmpSort.key) || CMP_COLS[0];
+    const av = a[c.key], bv = b[c.key];
+    if (av === null || av === undefined) return 1;
+    if (bv === null || bv === undefined) return -1;
+    if (c.type === 't') return cmpSort.dir * av.localeCompare(bv);
+    if (c.type === 'b') return cmpSort.dir * (Number(av) - Number(bv));
+    return cmpSort.dir * (Number(av) - Number(bv));
+  });
+  const covs = d.comparison.map(x=>x.coverage_days).filter(v=>v!=null);
+  const maxCov = covs.length ? Math.max(...covs) : null;
+
+  document.getElementById('cmp-table').innerHTML =
+    `<thead class="bg-gray-50"><tr>` + CMP_COLS.map(c => {
+      const sorted = c.key === cmpSort.key;
+      return `<th data-key="${c.key}" class="px-3 py-2 ${c.type==='t'?'text-left':'text-right'}
+        cursor-pointer select-none whitespace-nowrap hover:bg-gray-100">${esc(c.label)}
+        <span class="text-gray-400">${sorted ? (cmpSort.dir>0?'↑':'↓') : ''}</span></th>`;
+    }).join('') + '</tr></thead><tbody>' +
+    rows.map(r => `<tr class="border-t hover:bg-gray-50">` + CMP_COLS.map(c => {
+      let cell;
+      if (c.key === 'division') cell = `<span class="font-medium">${esc(r.division)}</span>`;
+      else if (c.key === 'matrix_share') cell = nz(r.matrix_share, v=>fmtPct(v,0));
+      else if (c.key === 'revenue' || c.key === 'profit') cell = fmtMoney(r[c.key]);
+      else if (c.key === 'mape_avg') cell = nz(r.mape_avg, v=>fmtPct(v/100,0));
+      else if (c.key === 'is_new_share') cell = nz(r.is_new_share, v=>fmtPct(v,0));
+      else if (c.key === 'turnover') cell = nz(r.turnover, v=>fmt2(v)+'×');
+      else if (c.key === 'standards_ready') cell = r.standards_ready
+        ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-400">—</span>';
+      else if (c.key === 'coverage_days') cell = nz(r.coverage_days, fmtInt);
+      else cell = fmtInt(r[c.key]);
+      const hi = (c.key==='coverage_days' && maxCov && r.coverage_days===maxCov) ? ' text-red-600 font-semibold' : '';
+      return `<td class="px-3 py-2 ${c.type==='t'?'text-left':'text-right'}${hi}">${cell}</td>`;
+    }).join('') + '</tr>').join('') + '</tbody>';
+
+  document.querySelectorAll('#cmp-table th[data-key]').forEach(th => {
+    th.onclick = () => {
+      const k = th.dataset.key;
+      cmpSort = { key: k, dir: cmpSort.key === k ? -cmpSort.dir : -1 };
+      renderComparison(DATA);
+    };
+  });
+
   const notes = [];
-  const byCov = [...d.comparison].sort((a, b) => (b.coverage_days ?? -1) - (a.coverage_days ?? -1));
-  if (byCov.length > 1 && byCov[0].coverage_days !== null && byCov[1].coverage_days !== null) {
-    const diff = byCov[0].coverage_days - byCov[1].coverage_days;
-    notes.push(`Дольше всего запаса — ${esc(byCov[0].division)}: ${fmtInt(byCov[0].coverage_days)} дн против
-                ${fmtInt(byCov[1].coverage_days)} дн (разница ${fmtInt(diff)} дн, оборачиваемость
-                ${fmt2(byCov[0].turnover)}× против ${fmt2(byCov[1].turnover)}×).`);
+  if (rows.length > 1) {
+    const withCov = rows.filter(r => r.coverage_days != null);
+    if (withCov.length > 1) {
+      const a = withCov[0], b = withCov[1];
+      notes.push(`Больше всего запаса — ${a.division}: ${fmtInt(a.coverage_days)} дн против
+        ${fmtInt(b.coverage_days)} дн у «${b.division}» (разница ${fmtInt(a.coverage_days-b.coverage_days)} дн).`);
+    }
   }
   const noStd = d.comparison.filter(r => !r.standards_ready).map(r => r.division);
-  if (noStd.length) notes.push(`Нормативы не рассчитаны: ${noStd.map(esc).join(', ')}.`);
-  document.getElementById('cmp-note').innerHTML = notes.join(' ') ||
-    'Данных для сравнения недостаточно.';
+  if (noStd.length) notes.push(`Нет рассчитанных нормативов: ${noStd.map(esc).join(', ')}.`);
+  document.getElementById('cmp-note').innerHTML = notes.join(' ') || '';
 }
 
-// ------------------------------------------------------------------ charts
-function renderTrend(d) {
-  const ctx = document.getElementById('trendChart');
-  if (DASH.trendChart) { DASH.trendChart.destroy(); DASH.trendChart = null; }
-  const months = [...new Set(Object.values(d.trend).flat().map(p => p.month))].sort();
-  if (!months.length) return;
-  const datasets = d.divisions.map((div, i) => ({
-    label: div,
-    data: months.map(m => {
-      const p = (d.trend[div] || []).find(x => x.month === m);
-      return p ? p.revenue : 0;
-    }),
-    borderColor: ['#2563eb', '#dc2626', '#059669', '#d97706'][i % 4],
-    backgroundColor: ['#2563eb', '#dc2626', '#059669', '#d97706'][i % 4],
-    tension: 0.3,
-    borderWidth: 2,
-  }));
-  DASH.trendChart = new Chart(ctx, {
-    type: 'line',
-    data: { labels: months, datasets },
-    options: {
-      // The wrapper div sets the height; keeping the aspect ratio as well stops
-      // Chart.js from stretching the canvas on wide screens.
-      responsive: true, maintainAspectRatio: false, aspectRatio: 2,
-      plugins: { legend: { labels: { boxWidth: 10, font: { size: 10 } } } },
-      scales: { y: { ticks: { callback: v => fmtMoney(v), font: { size: 9 } } },
-               x: { ticks: { font: { size: 9 }, maxRotation: 0 } } },
-    },
+// ----------------------------------------------------------------- charts
+function renderTrend(d){
+  if (trendChart) { trendChart.destroy(); trendChart = null; }
+  const months = [...new Set(Object.values(d.trend).flat().map(p=>p.month))].sort();
+  if (!months.length) { document.getElementById('trendChart').style.display='none'; return; }
+  document.getElementById('trendChart').style.display = '';
+  const cols = ['#2563eb','#dc2626','#059669','#d97706','#7c3aed','#0891b2'];
+  DASH_DIVS = d.divisions;
+  trendChart = new Chart(document.getElementById('trendChart'), {
+    type:'line',
+    data:{ labels: months, datasets: d.divisions.map((dv,i)=>({
+      label: dv,
+      data: months.map(m => { const p=(d.trend[dv]||[]).find(x=>x.month===m); return p?p.revenue:0; }),
+      borderColor: cols[i%cols.length], backgroundColor: cols[i%cols.length],
+      tension:.3, borderWidth:2, pointRadius:2,
+    }))},
+    options:{ responsive:true, maintainAspectRatio:false, aspectRatio:2,
+      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } } },
+      scales:{ y:{ ticks:{ callback:v=>fmtMoney(v), font:{size:9} } },
+               x:{ ticks:{ font:{size:9}, maxRotation:0 } } } },
   });
 }
+let DASH_DIVS = [];
 
-function renderScope(d) {
-  const mode = d.scopes.mode, label = d.scopes.label;
-  document.getElementById('scope-title').textContent = 'Страховой запас: ' + label;
-  document.getElementById('scope-sub').textContent =
-    `${d.window.start} — ${d.window.end}`;
+function renderScope(d){
+  document.getElementById('scope-title').textContent = 'Страховой запас: ' + d.scopes.label;
+  document.getElementById('scope-sub').textContent = `${d.window.start} — ${d.window.end}`;
+  document.getElementById('scope-table-sub').textContent = 'Разрез: ' + d.scopes.label;
 
-  const blocks = document.getElementById('scope-tables');
-  blocks.innerHTML = d.divisions.map(div => {
-    const s = (d.scopes.by_division || {})[div];
-    if (!s) return '';
-    const inner = !s.standards_ready
-      ? '<div class="px-4 py-6 text-xs text-amber-700">Нормативы по этой задаче не рассчитаны</div>'
-      : `<div class="overflow-x-auto"><table class="w-full text-xs">
-          <thead class="bg-gray-50"><tr>
-            <th class="px-3 py-2 text-left">${esc(label)}</th>
-            <th class="px-3 py-2 text-right">SKU</th>
-            <th class="px-3 py-2 text-right">Страховой запас</th>
-            <th class="px-3 py-2 text-right">Точка заказа</th>
-            <th class="px-3 py-2 text-right">Максимум</th>
-          </tr></thead><tbody>` +
-        s.buckets.map(b => `<tr class="border-t">
-            <td class="px-3 py-1.5">${esc(b.label)}</td>
-            <td class="px-3 py-1.5 text-right">${fmtInt(b.skus)}</td>
-            <td class="px-3 py-1.5 text-right">${fmtInt(b.safety_stock)}</td>
-            <td class="px-3 py-1.5 text-right">${fmtInt(b.reorder_point)}</td>
-            <td class="px-3 py-1.5 text-right">${fmtInt(b.max_stock)}</td>
-          </tr>`).join('') + '</tbody></table></div>';
-    return `<div class="border-r last:border-r-0">
-      <div class="px-4 py-2 border-b bg-gray-50 font-medium text-sm">${esc(div)}
-        <span class="text-xs text-gray-400 font-normal">задача №${s.task_id}</span></div>${inner}</div>`;
+  document.getElementById('scope-tables').innerHTML = d.divisions.map(div => {
+    const s = (d.scopes.by_division||{})[div];
+    const head = `<div class="px-4 py-2 border-b bg-gray-50 font-medium text-sm">${esc(div)}</div>`;
+    if (!s || !s.standards_ready) return `<div>${head}<div class="px-4 py-6 text-xs text-gray-400">нет данных</div></div>`;
+    return `<div class="border-r last:border-r-0">${head}<div class="overflow-x-auto"><table class="w-full text-xs">
+      <thead class="bg-white"><tr>
+        <th class="px-3 py-1.5 text-left">${esc(d.scopes.label)}</th>
+        <th class="px-3 py-1.5 text-right">SKU</th>
+        <th class="px-3 py-1.5 text-right">SS</th>
+        <th class="px-3 py-1.5 text-right">ROP</th>
+        <th class="px-3 py-1.5 text-right">Макс</th>
+      </tr></thead><tbody>` +
+      s.buckets.map(b => `<tr class="border-t">
+        <td class="px-3 py-1">${esc(b.label)}</td>
+        <td class="px-3 py-1 text-right">${fmtInt(b.skus)}</td>
+        <td class="px-3 py-1 text-right">${fmtInt(b.safety_stock)}</td>
+        <td class="px-3 py-1 text-right">${fmtInt(b.reorder_point)}</td>
+        <td class="px-3 py-1 text-right">${fmtInt(b.max_stock)}</td></tr>`).join('') +
+      '</tbody></table></div></div>';
   }).join('');
 
-  document.getElementById('scope-table-sub').textContent =
-    `Разрез: ${label}. Переключается в правом верхнем углу.`;
-
-  // horizontal bars: safety stock by group, divisions side by side
   const bars = document.getElementById('scope-bars');
-  const max = Math.max(1, ...Object.values(d.scopes.by_division || {})
-    .flatMap(s => s.buckets.map(b => b.safety_stock)));
-  bars.innerHTML = d.divisions.map((div, i) => {
-    const s = (d.scopes.by_division || {})[div] || { buckets: [] };
-    if (!s.buckets.length || !s.standards_ready) {
-      return `<div class="text-xs text-amber-700">${esc(div)}: нормативы не рассчитаны</div>`;
-    }
-    const color = ['#2563eb', '#dc2626'][i % 2];
-    return `<div>
-      <div class="text-xs font-medium mb-1">${esc(div)}</div>` +
-      s.buckets.filter(b => b.safety_stock > 0).map(b => `
+  const max = Math.max(1, ...Object.values(d.scopes.by_division||{})
+    .flatMap(s => s.buckets.map(b=>b.safety_stock)));
+  bars.innerHTML = d.divisions.map((div,i) => {
+    const s = (d.scopes.by_division||{})[div];
+    if (!s || !s.standards_ready) return `<div class="text-xs text-gray-400">${esc(div)}: нет данных</div>`;
+    const col = ['#2563eb','#dc2626','#059669','#d97706'][i%4];
+    return `<div><div class="text-xs font-medium mb-1">${esc(div)}</div>` +
+      s.buckets.filter(b=>b.safety_stock>0).map(b => `
         <div class="flex items-center gap-2">
           <div class="w-24 text-xs text-gray-500 truncate" title="${esc(b.label)}">${esc(b.label)}</div>
           <div class="flex-1 bg-gray-100 rounded" style="height:10px">
-            <div style="width:${(b.safety_stock / max * 100).toFixed(1)}%;height:10px;background:${color}" class="rounded"></div>
-          </div>
+            <div style="width:${(b.safety_stock/max*100).toFixed(1)}%;height:10px;background:${col}" class="rounded"></div></div>
           <div class="w-20 text-xs text-right">${fmtInt(b.safety_stock)}</div>
         </div>`).join('') + '</div>';
   }).join('');
 }
 
+// ------------------------------------------------- product groups x divisions
+function renderGrid(d){
+  const el = document.getElementById('grid-table');
+  if (!d.group_grid.length) { el.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
+  const divs = d.divisions;
+  const cell = (g, div) => {
+    const st = g.stock[div], ss = g.std[div], fl = g.flags[div];
+    const col = fl==='over' ? 'bg-red-50 text-red-700' : fl==='under' ? 'bg-amber-50 text-amber-700'
+              : fl==='nostd' ? 'bg-gray-50 text-gray-400' : '';
+    let ratio = '';
+    if (ss !== null && ss > 0 && st != null) ratio = ` <span class="text-[10px]">(${(st/ss).toFixed(1)}×)</span>`;
+    return `<td class="px-3 py-1.5 text-right ${col}">${fmtInt(st)}${ratio}</td>`;
+  };
+  el.innerHTML = `<table class="w-full text-xs">
+    <thead class="bg-gray-50 sticky top-0 z-10"><tr>
+      <th class="px-3 py-2 text-left">Группа</th>
+      ${divs.map(x=>`<th class="px-3 py-2 text-right">${esc(x)}</th>`).join('')}
+      <th class="px-3 py-2 text-right">Продажи всего</th>
+    </tr></thead><tbody>` +
+    d.group_grid.map(g => `<tr class="border-t hover:bg-gray-50">
+      <td class="px-3 py-1.5 font-medium">${esc(g.group)}</td>
+      ${divs.map(dv => cell(g, dv)).join('')}
+      <td class="px-3 py-1.5 text-right">${fmtInt(Object.values(g.sales).reduce((a,b)=>a+b,0))}</td>
+    </tr>`).join('') + '</tbody></table>';
+}
+
 // ----------------------------------------------------------------- clients
-function renderClients(d) {
+function renderClients(d){
   const box = document.getElementById('clients');
   if (!d.clients.length) { box.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
-  const thr = d.client_threshold;
-
   box.innerHTML = d.clients.map(b => {
     const merged = b.channel_variants.length > 1
       ? `<span class="ml-2 text-xs text-gray-400">в выгрузке: ${b.channel_variants.map(esc).join(' · ')}</span>` : '';
     const head = `<div class="px-4 py-2 bg-gray-50 flex items-center justify-between">
         <span class="font-medium text-sm">${esc(b.channel)}${merged}</span>
-        <span class="text-xs text-gray-500">выручка канала ${fmtMoney(b.channel_revenue)} ₽ ·
-          порог ${fmtPct(thr, 0)} · показано ${b.clients.length} клиентов</span>
-      </div>`;
+        <span class="text-xs text-gray-500">выручка ${fmtMoney(b.channel_revenue)} ₽ ·
+          порог ${fmtPct(d.client_threshold,0)} · показано ${b.clients.length}</span></div>`;
     const rows = b.clients.map(c => `<tr class="border-t hover:bg-gray-50">
-        <td class="px-4 py-1.5 font-mono text-xs">${esc(c.client)}</td>
+        <td class="px-4 py-1.5 font-mono">${esc(c.client)}</td>
         <td class="px-4 py-1.5 text-right">${fmtInt(c.qty)}</td>
         <td class="px-4 py-1.5 text-right">${fmtMoney(c.revenue)}</td>
         <td class="px-4 py-1.5 text-right">${fmtMoney(c.profit)}</td>
-        <td class="px-4 py-1.5 text-right font-medium">${fmtPct(c.share, 1)}</td>
-        <td class="px-4 py-1.5"><div class="bg-gray-100 rounded" style="height:8px">
-          <div class="rounded" style="width:${(c.share * 100).toFixed(1)}%;height:8px;background:#2563eb"></div>
-        </div></td>
+        <td class="px-4 py-1.5 text-right font-medium">${fmtPct(c.share,1)}</td>
+        <td class="px-4 py-1.5 w-32"><div class="bg-gray-100 rounded" style="height:8px">
+          <div class="rounded" style="width:${(c.share*100).toFixed(1)}%;height:8px;background:#2563eb"></div></div></td>
       </tr>`).join('');
     const other = `<tr class="border-t bg-gray-50 text-gray-500">
         <td class="px-4 py-1.5 text-xs">Прочие (ниже порога)</td>
         <td class="px-4 py-1.5 text-right text-xs">${fmtInt(b.others.qty)}</td>
         <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.revenue)}</td>
         <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.profit)}</td>
-        <td class="px-4 py-1.5 text-right text-xs">${fmtPct(b.others.share, 1)}</td>
-        <td class="px-4 py-1.5"></td>
-      </tr>`;
-
+        <td class="px-4 py-1.5 text-right text-xs">${fmtPct(b.others.share,1)}</td>
+        <td class="px-4 py-1.5"></td></tr>`;
     return head + `<div class="overflow-x-auto"><table class="w-full text-xs">
-        <thead class="bg-white"><tr>
-          <th class="px-4 py-1.5 text-left">Клиент</th>
-          <th class="px-4 py-1.5 text-right">Объём, шт.</th>
-          <th class="px-4 py-1.5 text-right">Выручка, ₽</th>
-          <th class="px-4 py-1.5 text-right">Прибыль, ₽</th>
-          <th class="px-4 py-1.5 text-right">Доля в канале</th>
-          <th class="px-4 py-1.5 w-32"></th>
-        </tr></thead><tbody>${rows}${other}</tbody></table></div>`;
+      <thead class="bg-white"><tr>
+        <th class="px-4 py-1.5 text-left">Клиент</th>
+        <th class="px-4 py-1.5 text-right">Объём</th>
+        <th class="px-4 py-1.5 text-right">Выручка, ₽</th>
+        <th class="px-4 py-1.5 text-right">Прибыль, ₽</th>
+        <th class="px-4 py-1.5 text-right">Доля</th><th class="px-4 py-1.5 w-32"></th>
+      </tr></thead><tbody>${rows}${other}</tbody></table></div>`;
   }).join('');
 }
 
-// -------------------------------------------------------------- attention
-function renderAttention(d) {
-  const items = [];
-  d.cards.forEach(c => {
-    const t = c.task || {};
-    if (t.pending_task_id) {
-      items.push(`<li>Новая задача <a class="underline" href="/assortment/${t.pending_task_id}/">№${t.pending_task_id}</a>
-        (${esc(c.division)}) ещё без нормативов — показан расчёт по задаче №${t.id}.</li>`);
-    } else if (!t.standards_ready) {
-      items.push(`<li>${esc(c.division)}: нормативы не рассчитаны — метрики запасов пустые.</li>`);
-    }
-    if (c.coverage_days !== null && c.coverage_days > 180) {
-      items.push(`<li>${esc(c.division)}: перезапас — покрытие ${fmtInt(c.coverage_days)} дн
-        (нормально 30–90 дн).</li>`);
-    }
-    if (c.coverage_days !== null && c.coverage_days < 14) {
-      items.push(`<li>${esc(c.division)}: риск недозапаса — покрытие всего ${fmtInt(c.coverage_days)} дн.</li>`);
-    }
-    if (c.mape_avg !== null && c.mape_avg > 30) {
-      items.push(`<li>${esc(c.division)}: средняя ошибка прогноза ${fmtPct(c.mape_avg / 100, 0)} —
-        выше 30%, стоит проверить модели.</li>`);
-    }
-    if (!t.id) items.push(`<li>${esc(c.division)}: нет ни одной задачи оптимизации.</li>`);
-  });
-  const box = document.getElementById('attention-box');
-  const list = document.getElementById('attention');
-  if (items.length) {
-    list.innerHTML = items.map(i => `<li class="flex gap-2"><i class="fas fa-circle text-[6px] mt-1.5 text-amber-500"></i><span>${i}</span></li>`).join('');
-    box.style.display = '';
-  } else {
-    box.style.display = 'none';
-  }
+// ------------------------------------------------------------------ drill
+async function openDrill(code, division){
+  if (!division) division = DASH_DIVS[0] || DATA.divisions[0];
+  const box = document.getElementById('drill');
+  const params = new URLSearchParams({ code, division, period: F.period });
+  if (F.from) { params.set('from', F.from); params.set('to', F.to); params.set('period','custom'); }
+  if (F.groups) params.set('groups', F.groups.join(','));
+  const res = await fetch('/api/alerts/sku/?' + params.toString(), { credentials:'same-origin' });
+  const d = await res.json();
+  const title = (DATA.alerts.find(a=>a.code===code) || {}).title || code;
+  document.getElementById('drill-title').textContent = title;
+  document.getElementById('drill-sub').textContent =
+    `${division} · найдено ${fmtInt(d.total)} SKU` + (d.total > d.rows.length ? `, показаны первые ${d.rows.length}` : '');
+  const cols = code==='dead_stock' || code==='no_stock'
+    ? [['exchange_code','Код'],['name','Наименование'],['group','Группа'],['uom','Ед.'],['stock','Остаток']]
+    : [['exchange_code','Код'],['name','Наименование'],['group','Группа'],['abc','ABC'],
+       ['model','Модель'],['safety_stock','SS'],['stock','Остаток'],['ratio','×SS']];
+  document.getElementById('drill-table').innerHTML = `<table class="w-full text-xs">
+    <thead class="bg-gray-50 sticky top-0"><tr>${cols.map(c=>`<th class="px-3 py-1.5 ${c[1]==='Наименование'||c[1]==='Группа'||c[1]==='Модель'?'text-left':'text-right'}">${c[1]}</th>`).join('')}</tr></thead>
+    <tbody>${(d.rows||[]).map(r=>`<tr class="border-t hover:bg-gray-50">${cols.map(c=>{
+      const v = r[c[0]];
+      return `<td class="px-3 py-1 ${c[1]==='Наименование'||c[1]==='Группа'||c[1]==='Модель'?'text-left':'text-right'}">${
+        c[0]==='ratio' ? (v==null?'—':fmt1(v)) : esc(v==null?'—':v)}</td>`;}).join('')}</tr>`).join('')}</tbody></table>`;
+  box.classList.remove('hidden');
+  box.scrollIntoView({ behavior:'smooth', block:'nearest' });
 }
+document.getElementById('drill-close').onclick = () => document.getElementById('drill').classList.add('hidden');
 
 // ------------------------------------------------------------------- load
-function fillGroupSelect(d) {
-  const sel = document.getElementById('group-by');
-  if (sel.options.length) return;
-  const g = d.groupings || {};
-  const add = (key, label) => sel.add(new Option(label, key));
-  add('abc', 'Группа ABC');
-  if ((g.demand_type || []).length) add('demand_type', 'Тип спроса');
-  if ((g.ss_method || []).length) add('ss_method', 'Метод страхового запаса');
-  if ((g.business_line || []).length) add('business_line', 'Бизнес-направление');
-  if ((g.product_group || []).length) add('product_group', 'Товарная группа');
-  sel.value = DASH.groupBy;
+function buildQuery(){
+  const p = new URLSearchParams();
+  p.set('period', F.period);
+  if (F.period === 'custom' && F.from && F.to) { p.set('from', F.from); p.set('to', F.to); }
+  if (F.divisions) p.set('divisions', F.divisions.join(','));
+  if (F.groups) p.set('groups', F.groups.join(','));
+  p.set('group_by', F.groupBy);
+  p.set('client_share', F.clientShare);
+  return p.toString();
 }
 
-async function load() {
-  const url = `/api/dashboard/?group_by=${encodeURIComponent(DASH.groupBy)}&client_share=${DASH.clientShare}`;
-  const res = await fetch(url, { credentials: 'same-origin' });
+async function load(){
+  const res = await fetch('/api/dashboard/?' + buildQuery(), { credentials:'same-origin' });
   if (!res.ok) {
     document.getElementById('dash-period').textContent = 'Ошибка загрузки (' + res.status + ')';
     return;
   }
-  const d = await res.json();
-  DASH.data = d;
+  DATA = await res.json();
+  const d = DATA;
 
   document.getElementById('dash-period').textContent =
-    `Период: ${d.window.start} — ${d.window.end} (${d.window.days} дн) · `
-    + `остатки на ${d.stock_date || '—'} · подразделений с продажами: ${d.divisions.length}`
-    + ` · SKU в справочнике: ${fmtInt(d.sku_total)}`;
+    `Период: ${d.window.start} — ${d.window.end} · остатки на ${d.stock_date || '—'} · `
+    + `подразделений: ${d.divisions.length} из ${d.divisions_all.length} · SKU: ${fmtInt(d.sku_total)}`;
 
-  fillGroupSelect(d);
-  renderCards(d);
+  renderFilters(d);
+  renderAlerts(d);
+  renderDivisions(d);
   renderComparison(d);
   renderTrend(d);
   renderScope(d);
+  renderGrid(d);
   renderClients(d);
-  renderAttention(d);
 }
 
-document.getElementById('group-by').addEventListener('change', e => {
-  DASH.groupBy = e.target.value; load();
+// --------------------------------------------------------------- controls
+document.getElementById('btn-filters').onclick = () =>
+  document.getElementById('filters').classList.toggle('hidden');
+document.getElementById('btn-reset').onclick = () => {
+  F.period='12'; F.from=null; F.to=null; F.divisions=null; F.groups=null;
+  F.clientShare=0.05; F.groupBy='abc'; F.divView='auto'; cmpSort={key:'coverage_days',dir:-1};
+  document.getElementById('client-share').value='0.05';
+  document.getElementById('drill').classList.add('hidden');
+  load();
+};
+document.getElementById('apply-custom').onclick = () => {
+  const f = document.getElementById('from-date').value;
+  const t = document.getElementById('to-date').value;
+  if (!f || !t || f > t) return;
+  F.from = f; F.to = t; F.period = 'custom'; load();
+};
+document.getElementById('client-share').onchange = e => { F.clientShare = parseFloat(e.target.value); load(); };
+document.getElementById('group-by').onchange = e => { F.groupBy = e.target.value; load(); };
+document.querySelectorAll('[data-view]').forEach(b => {
+  b.onclick = () => { F.divView = b.dataset.view; renderDivisions(DATA); };
 });
-document.getElementById('client-share').addEventListener('change', e => {
-  DASH.clientShare = parseFloat(e.target.value); load();
+// "select all" / "clear all" - both buttons need which list they belong to and
+// whether they check or uncheck, so read the attributes explicitly.
+document.querySelectorAll('[data-all],[data-none]').forEach(b => {
+  b.onclick = () => {
+    const isAll = b.hasAttribute('data-all');
+    const key = isAll ? b.dataset.all : b.dataset.none;   // 'div' | 'grp'
+    const box = document.getElementById(key === 'div' ? 'div-list' : 'grp-list');
+    box.querySelectorAll('input').forEach(i => { i.checked = isAll; });
+    readChecks(key);
+  };
 });
 
 load();

@@ -1,18 +1,26 @@
-"""Dashboard API: cross-division comparison of assortment optimisation results.
+"""Dashboard: cross-division comparison of assortment optimisation results.
 
-Design notes
-------------
-* Window: the last 12 months present in the data (not "today - 12 months"), so
-  the dashboard shows a full period even when data loading lags behind.
-* Only divisions that actually have sales are listed - the registry holds 41
-  divisions but today only two carry transactions, and empty rows would be noise.
+Everything here is deterministic - plain SQL over the database. No model, no
+heuristics: the dashboard must work on the production server where nothing but
+the application itself is available.
+
+Rules that apply to the whole page
+----------------------------------
+* One period, one group selection and one division selection apply to EVERY
+  division at once. Comparing divisions over different periods would be
+  meaningless, so the period is global by design.
 * Quantities are reported in their natural units (м2 / шт / рул) and never summed
-  across units, because м2 + шт is meaningless. Revenue and gross profit are money.
-* Coverage in days = stock on the snapshot date / average daily sales over the
-  window; turnover = window days / coverage. A division without sales has no
-  coverage (None), never 0, so the UI can show "нет данных" instead of "0 дней".
-* Money valuation of stock is deliberately NOT calculated: SKU has no cost or
-  price field, and valuing stock at the selling price would be misleading.
+  across units - м2 + шт means nothing.
+* Stock is never valued in money: SKU has no cost field, and valuing stock at the
+  selling price would mislead.
+* "No data" is shown as such, never as 0. A blank block means "not calculated",
+  which is a different fact from "calculated as zero".
+* One division + one period can have several optimisation documents (they may
+  even use different criteria). The newest document that actually has standards
+  wins; the criterion it used is reported so the choice is visible.
+
+Only divisions that actually trade are listed - the registry holds 41 divisions,
+but today two carry transactions and empty rows would be noise.
 """
 
 from collections import OrderedDict
@@ -32,25 +40,24 @@ def dashboard(request):
     return render(request, 'analytics/dashboard.html')
 
 
-def _f(value):
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+def _f(v):
     """Decimal/int -> float, keeping None as None (a real 'no data' signal)."""
-    if value is None:
+    if v is None:
         return None
     try:
-        return float(value)
+        return float(v)
     except (TypeError, ValueError):
         return None
 
 
-def _window():
-    """(start, end) = the last 12 months that exist in the sales data."""
-    from apps.sales.models import SalesHistory
-    bounds = SalesHistory.objects.aggregate(a=Min('date'), b=Max('date'))
-    end = bounds['b'] or date.today()
-    return end - timedelta(days=364), end
+def _csv(value):
+    """'a, b ,c' -> ['a','b','c'] (empty list when absent)."""
+    return [x.strip() for x in (value or '').split(',') if x.strip()]
 
 
-# Canonical label for the merged distribution channel.
 MERGED_LABEL = 'Дистриб. и розница'
 
 
@@ -60,10 +67,9 @@ def merge_channel(name):
     The export contains both «Дистриб. и Розница» and «Дистр и розница.» - the
     same channel differing only in punctuation and a missing letter. Splitting
     them halves every client's share and makes the 5% rule meaningless, so they
-    are merged; the original spellings are reported back for transparency.
+    are merged and the original spellings are reported back for transparency.
 
-    Matching is case-insensitive but the label keeps its original spelling, so
-    «Строители» does not come back as «строители».
+    Matching is case-insensitive; the label keeps its original spelling.
     """
     raw = (name or '').strip()
     low = raw.lower()
@@ -72,140 +78,214 @@ def merge_channel(name):
     return raw or '(канал не указан)'
 
 
+# Thresholds for the deterministic "needs attention" rules. Fixed numbers, not
+# tuned per division: the same yardstick must apply everywhere.
+OVERSTOCK_X = 5.0        # stock above 5x the safety stock
+UNDERSTOCK_X = 0.2        # stock below 0.2x the safety stock
+COVERAGE_OK = (30, 90)    # healthy stock coverage in days
+PERIOD_PRESETS = [3, 6, 12, 24]
 
 
+def _data_window():
+    """(first, last) date present in the sales data."""
+    from apps.sales.models import SalesHistory
+    b = SalesHistory.objects.aggregate(a=Min('date'), z=Max('date'))
+    return b['a'] or date.today(), b['z'] or date.today()
+
+
+def _resolve_period(request):
+    """Period chosen by the user, clamped to what the data actually holds."""
+    first, last = _data_window()
+    start, end = last - timedelta(days=364), last
+
+    raw = (request.GET.get('period') or '12').strip()
+    months = None
+    if raw.isdigit():
+        months = int(raw)
+    if raw == 'custom':
+        try:
+            s = request.GET.get('from')
+            e = request.GET.get('to')
+            if s and e:
+                start = date.fromisoformat(s)
+                end = date.fromisoformat(e)
+        except (ValueError, TypeError):
+            months = 12
+    if months:
+        start = end - timedelta(days=months * 30)
+    if start > end:
+        start, end = end, start
+    # never promise data that does not exist
+    if start < first:
+        start = first
+    return start, end, last
+
+
+def _period_choices(first, last):
+    out = []
+    for m in PERIOD_PRESETS:
+        s = last - timedelta(days=m * 30)
+        out.append({'value': str(m), 'label': f'{m} мес.',
+                    'available': s >= first,
+                    'from': max(s, first).isoformat()})
+    return out
+
+
+def _snapshot_date(request, end):
+    """Stock snapshot: the latest date that is not after the chosen period end."""
+    from apps.stock.models import StockLevel
+    return (StockLevel.objects.filter(date__lte=end).aggregate(m=Max('date'))['m']
+            or StockLevel.objects.aggregate(m=Max('date'))['m'])
+
+
+# --------------------------------------------------------------------------
+def _pick_task(division, period_from, period_to):
+    """The document to report standards from.
+
+    Several documents may cover the same division and period (they can use
+    different optimisation criteria). Prefer the newest one whose standards are
+    actually calculated, and prefer one that matches the selected period.
+    """
+    from apps.assortment.models import AssortmentTask
+    from apps.storage_standards.models import AssortmentStandard
+
+    newest = calculated = matched = None
+    for t in AssortmentTask.objects.filter(division=division).order_by('id'):
+        newest = t
+        p = t.params or {}
+        if not AssortmentStandard.objects.filter(task=t).exclude(safety_stock=0).exists():
+            continue
+        calculated = t
+        if p.get('date_from') == period_from and p.get('date_to') == period_to:
+            matched = t
+            break
+    return matched or calculated or newest
+
+
+def _task_info(task):
+    """What the dashboard needs to know about a document (no id chatter)."""
+    from apps.storage_standards.models import AssortmentStandard
+    if task is None:
+        return {'exists': False, 'standards_ready': False}
+    p = task.params or {}
+    std = AssortmentStandard.objects.filter(task=task)
+    ready = std.exclude(safety_stock=0).exists() if std.count() else False
+    return {
+        'exists': True,
+        'standards_ready': ready,
+        'period': f"{p.get('date_from', '')} — {p.get('date_to', '')}",
+        'criterion': task.get_optimization_criterion_display(),
+        'criterion_key': task.optimization_criterion,
+        'status': task.status,
+    }
+
+
+def _unit_totals(pairs):
+    """[(unit, value), ...] -> OrderedDict with numeric floats."""
+    out = OrderedDict()
+    for unit, value in pairs:
+        out[unit or '(без ед.)'] = _f(value) or 0.0
+    return out
+
+
+# --------------------------------------------------------------------------
 @login_required
 @access.division_required
 def dashboard_api(request):
-    """Everything the dashboard renders, in one round trip."""
-    from apps.assortment.models import AssortmentTask, AssortmentResultItem
+    from apps.assortment.models import AssortmentResultItem
+    from apps.nomenclature.models import SKU
     from apps.sales.models import SalesHistory
     from apps.stock.models import StockLevel
     from apps.storage_standards.models import AssortmentStandard
-    from apps.nomenclature.models import SKU
 
-    start, end = _window()
-    window_days = (end - start).days or 1
+    first_date, last_date = _data_window()
+    start, end, _ = _resolve_period(request)
+    days = (end - start).days or 1
+    snap = _snapshot_date(request, end)
 
-    threshold = 0.05
-    try:
-        raw = request.GET.get('client_share')
-        if raw:
-            threshold = max(0.005, min(0.50, float(raw)))
-    except (TypeError, ValueError):
-        pass
+    only_divisions = _csv(request.GET.get('divisions'))
+    only_groups = _csv(request.GET.get('groups'))
 
-    sales = SalesHistory.objects.filter(date__gte=start, date__lte=end)
-    stock_latest = StockLevel.objects.aggregate(m=Max('date'))['m']
+    # --- dimensions for the filters ----------------------------------------
+    sales_all = SalesHistory.objects.filter(date__lte=end)
+    divisions_all = sorted(
+        {v for v in sales_all.exclude(warehouse__division='')
+         .values_list('warehouse__division', flat=True).distinct() if v})
+    divisions = [d for d in divisions_all if not only_divisions or d in only_divisions]
 
-    # --- divisions that actually trade -------------------------------------
-    division_rows = list(
-        sales.exclude(warehouse__division=None).exclude(warehouse__division='')
-        .values('warehouse__division')
-        .annotate(revenue=Sum('revenue'), profit=Sum('gross_profit'),
-                  qty=Sum('quantity'), rows=Count('id'))
-        .order_by('-revenue')
-    )
-    divisions = [r['warehouse__division'] for r in division_rows]
+    # SKU without a product group exist (28 rows); they belong to "все", not to
+    # the filter list - and None would break the sort below.
+    groups_all = sorted(
+        {v for v in SKU.objects.exclude(product_group__isnull=True)
+         .values_list('product_group__name', flat=True).distinct() if v})
+    groups = [g for g in groups_all if not only_groups or g in only_groups]
 
-    # --- task per division -------------------------------------------------
-    # The newest task is not always the most useful one: a matrix can be built
-    # while its standards are still zero (tasks 68/69 were in that state). Show
-    # the newest task that actually has standards, and report the newer
-    # uncalculated one as a warning so the user is not misled.
-    newest_by_div, calculated_by_div = {}, {}
-    for t in AssortmentTask.objects.filter(division__in=divisions).order_by('id'):
-        newest_by_div[t.division] = t
-        if AssortmentStandard.objects.filter(task=t).exclude(safety_stock=0).exists():
-            calculated_by_div[t.division] = t
-    task_by_div = {d: calculated_by_div.get(d) or newest_by_div.get(d) for d in divisions}
-    pending_by_div = {
-        d: newest_by_div[d].pk
-        for d in divisions
-        if d in newest_by_div and d in calculated_by_div
-        and newest_by_div[d].pk != calculated_by_div[d].pk
-    }
+    # --- base querysets for the chosen window ------------------------------
+    sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end)
+             .filter(warehouse__division__in=divisions)
+             .filter(sku__product_group__name__in=groups))
+    stock = (StockLevel.objects.filter(date=snap, warehouse__division__in=divisions)
+             .filter(sku__product_group__name__in=groups))
 
-    # --- per-division figures ----------------------------------------------
-    cards = []
+    # --- per division ------------------------------------------------------
+    cards, tasks_by_div = [], {}
     for div in divisions:
-        div_sales = sales.filter(warehouse__division=div)
+        dsales = sales.filter(warehouse__division=div)
+        dstock = stock.filter(warehouse__division=div)
 
-        # natural units: never mix м2 / шт / рул
-        qty_by_unit = OrderedDict()
-        for u in div_sales.values('sku__unit_of_measure').annotate(q=Sum('quantity')).order_by('-q'):
-            qty_by_unit[u['sku__unit_of_measure'] or '(без ед.)'] = _f(u['q']) or 0.0
+        qty_by_unit = _unit_totals(
+            dsales.values('sku__unit_of_measure').annotate(q=Sum('quantity')).order_by('-q').values_list('sku__unit_of_measure', 'q'))
+        stock_by_unit = _unit_totals(
+            dstock.values('sku__unit_of_measure').annotate(q=Sum('stock_quantity')).values_list('sku__unit_of_measure', 'q'))
 
-        stock_by_unit = OrderedDict()
-        if stock_latest:
-            rows = (StockLevel.objects
-                    .filter(date=stock_latest, warehouse__division=div)
-                    .values('sku__unit_of_measure').annotate(q=Sum('stock_quantity')))
-            for u in rows:
-                stock_by_unit[u['sku__unit_of_measure'] or '(без ед.)'] = _f(u['q']) or 0.0
-
+        agg = dsales.aggregate(rev=Sum('revenue'), prof=Sum('gross_profit'), qty=Sum('quantity'), n=Count('id'))
         total_qty = sum(qty_by_unit.values())
         total_stock = sum(stock_by_unit.values())
-        daily = total_qty / window_days if total_qty else None
+        daily = total_qty / days if total_qty else None
         coverage = (total_stock / daily) if daily else None
-        turnover = (window_days / coverage) if coverage else None
+        turnover = (days / coverage) if coverage else None
 
-        # assortment / standards for the newest task of this division
+        task = _pick_task(div, start.isoformat(), end.isoformat())
+        tasks_by_div[div] = task
+        info = _task_info(task)
+
         in_matrix = total_skus = is_new = 0
         ss_total = rop_total = max_total = 0.0
         ss_by_unit = OrderedDict()
         mape_avg = None
-        standards_ready = False
-        task_info = None
-        task = task_by_div.get(div)
-        if task:
-            total_skus = AssortmentStandard.objects.filter(task=task).count()
-            in_matrix = AssortmentResultItem.objects.filter(task=task, selected=True).count()
+        if info['standards_ready']:
             std = AssortmentStandard.objects.filter(task=task)
-            agg = std.aggregate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
-                                mx=Sum('max_stock'), mape=Sum('mape'), n=Count('id'))
-            ss_total = _f(agg['ss']) or 0.0
-            rop_total = _f(agg['rop']) or 0.0
-            max_total = _f(agg['mx']) or 0.0
+            if not only_groups:
+                std = std.filter(sku__product_group__name__in=groups)
+            total_skus = std.count()
+            in_matrix = (AssortmentResultItem.objects
+                         .filter(task=task, selected=True)
+                         .filter(sku__product_group__name__in=groups).count())
+            a = std.aggregate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
+                              mx=Sum('max_stock'), mape=Sum('mape'), n=Count('id'))
+            ss_total = _f(a['ss']) or 0.0
+            rop_total = _f(a['rop']) or 0.0
+            max_total = _f(a['mx']) or 0.0
             is_new = std.filter(is_new=True).count()
-            if agg['n']:
-                mape_avg = (_f(agg['mape']) or 0.0) / agg['n']
-            # "standards are calculated" == at least one non-zero safety stock.
-            # Two tasks currently hold a matrix but no standards; reporting them
-            # as zeros would read as "no stock needed" instead of "not calculated".
-            standards_ready = std.exclude(safety_stock=0).exists()
-            if standards_ready:
-                rows = (std.exclude(safety_stock=0)
-                        .values('sku__unit_of_measure').annotate(q=Sum('safety_stock')))
-                for u in rows:
-                    ss_by_unit[u['sku__unit_of_measure'] or '(без ед.)'] = _f(u['q']) or 0.0
-            params = task.params or {}
-            task_info = {
-                'id': task.pk,
-                'status': task.status,
-                'pending_task_id': pending_by_div.get(div),
-                'period': f"{params.get('date_from', '')} — {params.get('date_to', '')}",
-                'criterion': task.get_optimization_criterion_display(),
-                'standards_ready': standards_ready,
-                'completed_at': task.completed_at.isoformat() if task.completed_at else None,
-            }
+            if a['n']:
+                mape_avg = (_f(a['mape']) or 0.0) / a['n']
+            ss_by_unit = _unit_totals(
+                std.exclude(safety_stock=0).values('sku__unit_of_measure')
+                .annotate(q=Sum('safety_stock')).values_list('sku__unit_of_measure', 'q'))
 
         cards.append(OrderedDict([
             ('division', div),
-            ('revenue', _f(next((r['revenue'] for r in division_rows
-                                 if r['warehouse__division'] == div), 0)) or 0.0),
-            ('profit', _f(next((r['profit'] for r in division_rows
-                                if r['warehouse__division'] == div), 0)) or 0.0),
+            ('revenue', _f(agg['rev']) or 0.0),
+            ('profit', _f(agg['prof']) or 0.0),
+            ('sales_rows', agg['n'] or 0),
             ('qty_total', total_qty),
-            ('sales_rows', next((r['rows'] for r in division_rows
-                                 if r['warehouse__division'] == div), 0)),
             ('qty_by_unit', qty_by_unit),
-            ('stock_by_unit', stock_by_unit),
             ('stock_total', total_stock),
+            ('stock_by_unit', stock_by_unit),
             ('daily_qty', daily),
             ('coverage_days', coverage),
             ('turnover', turnover),
-            ('task', task_info),
+            ('task', info),
             ('in_matrix', in_matrix),
             ('total_skus', total_skus),
             ('matrix_share', (in_matrix / total_skus) if total_skus else None),
@@ -218,7 +298,42 @@ def dashboard_api(request):
             ('is_new_share', (is_new / total_skus) if total_skus else None),
         ]))
 
-    # --- comparison table (one row per division) ---------------------------
+    # --- stock vs standards, per SKU (needed by the rules and the group grid)
+    stock_by_sku = {}
+    if snap:
+        for sku_id, q, u in stock.values_list('sku_id', 'stock_quantity', 'sku__unit_of_measure'):
+            stock_by_sku[sku_id] = (_f(q) or 0.0, u)
+
+    # --- product groups x divisions ---------------------------------------
+    group_grid = _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days)
+
+    # --- deterministic rules ----------------------------------------------
+    alerts = _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups)
+
+    # --- monthly trend ----------------------------------------------------
+    trend = {}
+    for row in (sales.values('warehouse__division')
+                .annotate(month=TruncMonth('date'), revenue=Sum('revenue'), qty=Sum('quantity'))
+                .order_by('month')):
+        trend.setdefault(row['warehouse__division'], []).append({
+            'month': row['month'].strftime('%Y-%m'),
+            'revenue': _f(row['revenue']) or 0.0,
+            'qty': _f(row['qty']) or 0.0,
+        })
+
+    # --- clients ----------------------------------------------------------
+    threshold = 0.05
+    try:
+        raw = request.GET.get('client_share')
+        if raw:
+            threshold = max(0.005, min(0.50, float(raw)))
+    except (TypeError, ValueError):
+        pass
+    clients = _clients_by_channel(sales, threshold)
+
+    scopes = _scopes(request, tasks_by_div)
+
+    # --- comparison table (one row per division) --------------------------
     comparison = [{
         'division': c['division'],
         'in_matrix': c['in_matrix'],
@@ -232,41 +347,181 @@ def dashboard_api(request):
         'turnover': c['turnover'],
         'mape_avg': c['mape_avg'],
         'is_new_share': c['is_new_share'],
-        'standards_ready': bool(c['task'] and c['task']['standards_ready']),
+        'standards_ready': bool((c['task'] or {}).get('standards_ready')),
     } for c in cards]
 
-    # --- monthly trend per division ---------------------------------------
-    trend = {}
-    rows = (sales.exclude(warehouse__division=None)
-            .values('warehouse__division')
-            .annotate(month=TruncMonth('date'), revenue=Sum('revenue'), qty=Sum('quantity'))
-            .order_by('month'))
-    for row in rows:
-        trend.setdefault(row['warehouse__division'], []).append({
-            'month': row['month'].strftime('%Y-%m'),
-            'revenue': _f(row['revenue']) or 0.0,
-            'qty': _f(row['qty']) or 0.0,
+    return JsonResponse({
+        'window': {'start': start.isoformat(), 'end': end.isoformat(),
+                   'days': days, 'months': round(days / 30.4)},
+        'comparison': comparison,
+        'stock_date': snap.isoformat() if snap else None,
+        'data_range': {'first': first_date.isoformat(), 'last': last_date.isoformat()},
+        'period_choices': _period_choices(first_date, last_date),
+        'divisions_all': divisions_all,
+        'divisions': divisions,
+        'groups_all': groups_all,
+        'groups': groups,
+        'cards': cards,
+        'group_grid': group_grid,
+        'alerts': alerts,
+        'trend': trend,
+        'clients': clients,
+        'client_threshold': threshold,
+        'scopes': scopes,
+        'groupings': _available_groupings(),
+        'group_labels': GROUP_LABELS,
+        'sku_total': SKU.objects.filter(is_active=True).count(),
+        'overstock_x': OVERSTOCK_X,
+        'understock_x': UNDERSTOCK_X,
+        'coverage_ok': list(COVERAGE_OK),
+    })
+
+
+def _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days):
+    """Product group x division grid: what each group holds and how risky it is.
+
+    A table stays readable at 13 groups x N divisions, unlike a card wall.
+    """
+    from apps.storage_standards.models import AssortmentStandard
+
+    divs = [c['division'] for c in cards]
+    if not divs or not groups:
+        return []
+
+    rows = []
+    for g in groups:
+        gs = sales.filter(sku__product_group__name=g)
+        gk = stock.filter(sku__product_group__name=g)
+        cell = {'group': g, 'sales': {}, 'stock': {}, 'std': {}, 'flags': {}}
+        for div in divs:
+            qty = _f(gs.filter(warehouse__division=div).aggregate(q=Sum('quantity'))['q']) or 0.0
+            stk = _f(gk.filter(warehouse__division=div).aggregate(q=Sum('stock_quantity'))['q']) or 0.0
+            daily = qty / days if qty else None
+            cell['sales'][div] = qty
+            cell['stock'][div] = stk
+            cell['std'][div] = None
+            task = tasks_by_div.get(div)
+            if task and _task_info(task)['standards_ready']:
+                ss = _f(AssortmentStandard.objects.filter(
+                    task=task, sku__product_group__name=g
+                ).aggregate(s=Sum('safety_stock'))['s']) or 0.0
+                cell['std'][div] = ss
+                cell['flags'][div] = ('over' if (stk > OVERSTOCK_X * ss and ss > 0)
+                                      else 'under' if (ss > 0 and stk < UNDERSTOCK_X * ss)
+                                      else None)
+            else:
+                cell['flags'][div] = 'nostd'
+        # aggregate risk marker for the row
+        flags = [v for v in cell['flags'].values() if v]
+        cell['flag'] = 'over' if flags.count('over') >= max(1, len(divs) // 2) else (
+            'under' if flags.count('under') >= max(1, len(divs) // 2) else None)
+        rows.append(cell)
+
+    rows.sort(key=lambda r: -sum(r['sales'].values()))
+    return rows
+
+
+def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
+    """Deterministic checks. No model involved - each item is a plain count."""
+    from apps.storage_standards.models import AssortmentStandard
+
+    items = []
+
+    # 1) standards not calculated / no document at all
+    no_std = [c['division'] for c in cards
+              if not (c['task'] or {}).get('standards_ready')]
+    if no_std:
+        items.append({
+            'code': 'no_standards', 'level': 'info',
+            'title': 'Нет рассчитанных нормативов',
+            'detail': f'{len(no_std)} подр.: ' + ', '.join(no_std),
+            'divisions': no_std, 'count': len(no_std),
         })
 
-    # --- clients per sales channel, those above the share threshold --------
-    client_blocks = _clients_by_channel(sales, threshold)
+    # 2) stock coverage outside the healthy band
+    lo, hi = COVERAGE_OK
+    cov = [c for c in cards if c['coverage_days'] is not None]
+    over = sorted([c for c in cov if c['coverage_days'] > hi], key=lambda c: -c['coverage_days'])
+    under = sorted([c for c in cov if c['coverage_days'] < lo], key=lambda c: c['coverage_days'])
+    if over:
+        items.append({
+            'code': 'high_coverage', 'level': 'warn',
+            'title': f'Избыточный запас (покрытие > {hi} дн)',
+            'detail': ', '.join(f"{c['division']}: {round(c['coverage_days'])} дн" for c in over),
+            'divisions': [c['division'] for c in over], 'count': len(over),
+        })
+    if under:
+        items.append({
+            'code': 'low_coverage', 'level': 'danger',
+            'title': f'Риск недозапаса (покрытие < {lo} дн)',
+            'detail': ', '.join(f"{c['division']}: {round(c['coverage_days'])} дн" for c in under),
+            'divisions': [c['division'] for c in under], 'count': len(under),
+        })
 
-    # --- standards split by the selected grouping --------------------------
-    scopes = _scopes(request)
+    # 3) SKU-level rules, per division, straight from the database
+    over_ss = under_ss = zero_ss = dead = no_stock = 0
+    per_div = {}
+    for div in [c['division'] for c in cards]:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        std = AssortmentStandard.objects.filter(task=task)
+        if only_groups:
+            std = std.filter(sku__product_group__name__in=only_groups)
+        rows = list(std.values_list('sku_id', 'safety_stock', 'forecast_model'))
+        d = {'over': 0, 'under': 0, 'zero': 0}
+        for sku_id, ss, model in rows:
+            ss = _f(ss) or 0.0
+            st = stock_by_sku.get(sku_id, (0.0, None))[0]
+            if ss > 0 and st > OVERSTOCK_X * ss:
+                d['over'] += 1
+            elif ss > 0 and st < UNDERSTOCK_X * ss:
+                d['under'] += 1
+            elif ss == 0 and model not in ('нет данных', '-', None):
+                d['zero'] += 1
+        per_div[div] = d
+        over_ss += d['over']
+        under_ss += d['under']
+        zero_ss += d['zero']
 
-    return JsonResponse({
-        'window': {'start': start.isoformat(), 'end': end.isoformat(), 'days': window_days},
-        'stock_date': stock_latest.isoformat() if stock_latest else None,
-        'divisions': divisions,
-        'cards': cards,
-        'comparison': comparison,
-        'trend': trend,
-        'clients': client_blocks,
-        'client_threshold': threshold,
-        'groupings': _groupings(),
-        'scopes': scopes,
-        'sku_total': SKU.objects.filter(is_active=True).count(),
-    })
+    # 4) dead stock: stock on hand, no sales in the period
+    if snap and stock_by_sku:
+        sold = set(sales.values_list('sku_id', flat=True))
+        dead = sum(1 for sku_id, (q, _u) in stock_by_sku.items()
+                   if q > 0 and sku_id not in sold)
+
+    # 5) in the matrix but physically out of stock
+    from apps.assortment.models import AssortmentResultItem
+    for div in [c['division'] for c in cards]:
+        task = tasks_by_div.get(div)
+        if not task:
+            continue
+        sel = AssortmentResultItem.objects.filter(task=task, selected=True)
+        if only_groups:
+            sel = sel.filter(sku__product_group__name__in=only_groups)
+        no_stock += sum(1 for sku_id in sel.values_list('sku_id', flat=True)
+                        if stock_by_sku.get(sku_id, (0.0, None))[0] <= 0)
+
+    def add(code, level, title, count, detail=''):
+        if count:
+            items.append({'code': code, 'level': level, 'title': title,
+                          'count': count, 'detail': detail})
+
+    add('overstock', 'warn',
+        f'Перезапас: остаток > {OVERSTOCK_X:g}× страхового запаса', over_ss,
+        '; '.join(f"{d}: {v['over']}" for d, v in per_div.items() if v['over']))
+    add('understock', 'danger',
+        f'Недозапас: остаток < {UNDERSTOCK_X:g}× страхового запаса', under_ss,
+        '; '.join(f"{d}: {v['under']}" for d, v in per_div.items() if v['under']))
+    add('zero_ss', 'info',
+        'Нулевой страховой запас у SKU с прогнозом', zero_ss,
+        '; '.join(f"{d}: {v['zero']}" for d, v in per_div.items() if v['zero']))
+    add('dead_stock', 'warn',
+        'Мёртвый запас: есть остаток, нет продаж за период', dead)
+    add('no_stock', 'danger',
+        'SKU в матрице, но остатка нет', no_stock)
+
+    return items
 
 
 def _clients_by_channel(sales, threshold):
@@ -275,11 +530,7 @@ def _clients_by_channel(sales, threshold):
     The 'others' row matters: without it a channel with two big clients looks as
     if those two were the whole channel.
     """
-    from django.db.models.functions import Coalesce
-
-    # channel totals (merged spellings)
-    totals = {}
-    variants = {}
+    totals, variants = {}, {}
     for name, rev in sales.values('channel').annotate(rev=Sum('revenue')).values_list('channel', 'rev'):
         key = merge_channel(name)
         totals[key] = totals.get(key, 0.0) + (_f(rev) or 0.0)
@@ -288,8 +539,8 @@ def _clients_by_channel(sales, threshold):
     blocks = []
     biggest = max(totals.values()) if totals else 0.0
     for key, ch_rev in sorted(totals.items(), key=lambda kv: -kv[1]):
-        # Skip channels that carry no real business (empty name, or a rounding
-        # error's worth of sales) - they would add rows and distort the table.
+        # Skip channels with no real business behind them (an empty name or a
+        # rounding error's worth of sales would only add noise rows).
         if ch_rev <= 0 or ch_rev < 0.002 * biggest:
             continue
         raw = [v for v in variants[key] if v]
@@ -299,69 +550,52 @@ def _clients_by_channel(sales, threshold):
                .annotate(revenue=Sum('revenue'), profit=Sum('gross_profit'),
                          qty=Sum('quantity'))
                .order_by('-revenue'))
-        kept = []
-        other_rev = other_qty = other_profit = 0.0
+        kept, o_rev, o_qty, o_prof = [], 0.0, 0.0, 0.0
         for row in agg.iterator():
             rev = _f(row['revenue']) or 0.0
             if rev > threshold * ch_rev:
-                kept.append({
-                    'client': row['client_code'] or '(без кода)',
-                    'channel': key,
-                    'revenue': rev,
-                    'profit': _f(row['profit']) or 0.0,
-                    'qty': _f(row['qty']) or 0.0,
-                    'share': rev / ch_rev,
-                })
+                kept.append({'client': row['client_code'] or '(без кода)',
+                             'channel': key, 'revenue': rev,
+                             'profit': _f(row['profit']) or 0.0,
+                             'qty': _f(row['qty']) or 0.0,
+                             'share': rev / ch_rev})
             else:
-                other_rev += rev
-                other_qty += _f(row['qty']) or 0.0
-                other_profit += _f(row['profit']) or 0.0
+                o_rev += rev
+                o_qty += _f(row['qty']) or 0.0
+                o_prof += _f(row['profit']) or 0.0
         blocks.append({
             'channel': key,
             'channel_variants': sorted(v for v in variants[key] if v),
             'channel_revenue': ch_rev,
             'threshold': threshold,
             'clients': kept,
-            'others': {
-                'revenue': other_rev,
-                'qty': other_qty,
-                'profit': other_profit,
-                'share': (other_rev / ch_rev) if ch_rev else None,
-            },
+            'others': {'revenue': o_rev, 'qty': o_qty, 'profit': o_prof,
+                       'share': (o_rev / ch_rev) if ch_rev else None},
         })
     return blocks
 
 
-def _groupings():
-    """Dimensions offered by the 'group by' switch on the dashboard."""
+def _available_groupings():
+    """Groupings that really occur in the data.
+
+    The dashboard must not offer a cut that would render an empty panel: on a
+    fresh database several of these columns are unset for every SKU.
+    """
     from apps.storage_standards.models import AssortmentStandard
-    from apps.assortment.models import AssortmentTask
-    from apps.nomenclature.models import SKU
 
-    # Same rule as the cards/scopes: the newest task may hold a matrix without
-    # standards, which would yield an empty ABC list in the switcher.
-    tasks = list(AssortmentTask.objects.order_by('-id').values_list('pk', flat=True)[:12])
-    source = None
-    for pk in tasks:
-        if AssortmentStandard.objects.filter(task_id=pk).exclude(safety_stock=0).exists():
-            source = [pk]
-            break
-    qs = AssortmentStandard.objects.filter(task__in=source or tasks[:1])
-
-    def uniq(field):
-        return sorted({v for (v,) in qs.values_list(field).distinct() if v})
-
-    return {
-        'abc': [{'key': k, 'label': f'ABC {k}'} for k in uniq('abc_div')],
-        'demand_type': [{'key': k, 'label': k} for k in uniq('demand_type')],
-        'ss_method': [{'key': k, 'label': k} for k in uniq('ss_method')],
-        'business_line': [{'key': k, 'label': k} for k in
-                          sorted({v for (v,) in
-                                  SKU.objects.values_list('business_line__name').distinct() if v})],
-        'product_group': [{'key': k, 'label': k} for k in
-                          sorted({v for (v,) in
-                                  SKU.objects.values_list('product_group__name').distinct() if v})],
-    }
+    out = {}
+    qs = AssortmentStandard.objects.all()
+    out['abc'] = (qs.exclude(abc_div__isnull=True)
+                  .values_list('abc_div', flat=True).distinct().count())
+    out['demand_type'] = (qs.exclude(demand_type__isnull=True)
+                          .values_list('demand_type', flat=True).distinct().count())
+    out['ss_method'] = (qs.exclude(ss_method__isnull=True)
+                        .values_list('ss_method', flat=True).distinct().count())
+    out['business_line'] = (qs.exclude(sku__business_line__isnull=True)
+                            .values_list('sku__business_line__name', flat=True).distinct().count())
+    out['product_group'] = (qs.exclude(sku__product_group__isnull=True)
+                            .values_list('sku__product_group__name', flat=True).distinct().count())
+    return out
 
 
 GROUP_LABELS = {
@@ -374,18 +608,13 @@ GROUP_LABELS = {
 }
 
 
-def _scopes(request):
-    """Standards split by the selected grouping, per division.
-
-    A division without a calculated task reports an empty list rather than zeros,
-    so "not calculated" is never mistaken for "no stock".
-    """
+def _scopes(request, tasks_by_div):
+    """Standards split by the selected grouping (same documents as the cards)."""
     from apps.storage_standards.models import AssortmentStandard
-    from apps.assortment.models import AssortmentTask
 
     mode = (request.GET.get('group_by') or 'abc').strip() or 'abc'
 
-    def bucket_key(row):
+    def key_of(row):
         if mode == 'abc':
             return row.get('abc_div') or '—'
         if mode == 'demand_type':
@@ -398,57 +627,115 @@ def _scopes(request):
             return row.get('pg') or '—'
         return 'Все SKU'
 
-    # Same rule as the cards: prefer the newest task that actually has standards,
-    # otherwise the split would show a single '—' bucket full of zeros.
-    newest, calculated = {}, {}
-    for t in AssortmentTask.objects.order_by('id'):
-        newest[t.division] = t
-        if AssortmentStandard.objects.filter(task=t).exclude(safety_stock=0).exists():
-            calculated[t.division] = t
-    chosen = {d: calculated.get(d) or newest.get(d) for d in newest}
-
-    by_division = {}
-    for div, task in chosen.items():
-        if task is None:
+    by_div = {}
+    for div, task in tasks_by_div.items():
+        if not task or not _task_info(task)['standards_ready']:
+            by_div[div] = {'standards_ready': False, 'buckets': []}
             continue
-        qs = AssortmentStandard.objects.filter(task=task)
-        calculated = qs.exclude(safety_stock=0).exists()
         buckets = {}
-        rows = (qs.values('abc_div', 'demand_type', 'ss_method',
-                          'sku__business_line__name', 'sku__product_group__name')
+        rows = (AssortmentStandard.objects.filter(task=task)
+                .values('abc_div', 'demand_type', 'ss_method',
+                        'sku__business_line__name', 'sku__product_group__name')
                 .annotate(n=Count('id'), ss=Sum('safety_stock'),
                           mx=Sum('max_stock'), rop=Sum('reorder_point')))
         for row in rows:
             row['bl'] = row.get('sku__business_line__name')
             row['pg'] = row.get('sku__product_group__name')
-            key = bucket_key(row)
-            b = buckets.setdefault(key, {'label': key, 'skus': 0,
-                                         'safety_stock': 0.0, 'max_stock': 0.0,
-                                         'reorder_point': 0.0})
+            k = key_of(row)
+            b = buckets.setdefault(k, {'label': k, 'skus': 0, 'safety_stock': 0.0,
+                                       'max_stock': 0.0, 'reorder_point': 0.0})
             b['skus'] += row['n']
             b['safety_stock'] += _f(row['ss']) or 0.0
             b['max_stock'] += _f(row['mx']) or 0.0
             b['reorder_point'] += _f(row['rop']) or 0.0
-
-        ordered = sorted(buckets.values(),
-                         key=lambda b: (-b['safety_stock'], b['label']))
+        ordered = sorted(buckets.values(), key=lambda b: (-b['safety_stock'], b['label']))
         if mode == 'abc':
-            order = {'A': 0, 'B': 1, 'C': 2, '—': 9}
-            ordered.sort(key=lambda b: (order.get(b['label'], 5), -b['safety_stock']))
+            rank = {'A': 0, 'B': 1, 'C': 2, '—': 9}
+            ordered.sort(key=lambda b: (rank.get(b['label'], 5), -b['safety_stock']))
+        by_div[div] = {'standards_ready': True, 'buckets': ordered[:14]}
 
-        by_division[div] = {
-            'task_id': task.pk,
-            'standards_ready': calculated,
-            'buckets': ordered[:12],
-        }
+    return {'mode': mode, 'label': GROUP_LABELS.get(mode, mode), 'by_division': by_div}
 
-    return {'mode': mode, 'label': GROUP_LABELS.get(mode, mode), 'by_division': by_division}
+
+@login_required
+@access.division_required
+def dashboard_alert_sku(request):
+    """SKU rows behind one "needs attention" rule (for the drill-down list)."""
+    from apps.assortment.models import AssortmentResultItem
+    from apps.nomenclature.models import SKU
+    from apps.sales.models import SalesHistory
+    from apps.storage_standards.models import AssortmentStandard
+
+    code = (request.GET.get('code') or '').strip()
+    div = (request.GET.get('division') or '').strip()
+    limit = min(500, int(request.GET.get('limit') or 200))
+
+    start, end, _ = _resolve_period(request)
+    snap = _snapshot_date(request, end)
+    task = _pick_task(div, start.isoformat(), end.isoformat())
+    if not task or not _task_info(task)['standards_ready']:
+        return JsonResponse({'rows': [], 'total': 0, 'note': 'нет рассчитанных нормативов'})
+
+    stock_map = {}
+    if snap:
+        from apps.stock.models import StockLevel
+        stock_map = {sid: (_f(q) or 0.0) for sid, q in
+                     StockLevel.objects.filter(date=snap).values_list('sku_id', 'stock_quantity')}
+
+    std = AssortmentStandard.objects.filter(task=task)
+    rows, total = [], 0
+
+    if code in ('overstock', 'understock', 'zero_ss'):
+        for sku_id, ss, model, abc in std.values_list('sku_id', 'safety_stock', 'forecast_model', 'abc_div'):
+            ss = _f(ss) or 0.0
+            st = stock_map.get(sku_id, 0.0)
+            hit = (ss > 0 and st > OVERSTOCK_X * ss) if code == 'overstock' else \
+                  (ss > 0 and st < UNDERSTOCK_X * ss) if code == 'understock' else \
+                  (ss == 0 and model not in ('нет данных', '-', None))
+            if hit:
+                total += 1
+                if len(rows) < limit:
+                    rows.append({'sku_id': sku_id, 'safety_stock': ss, 'stock': st,
+                                 'ratio': (st / ss) if ss else None, 'abc': abc,
+                                 'model': model})
+    elif code == 'dead_stock':
+        sold = set(SalesHistory.objects
+                   .filter(date__gte=start, date__lte=end)
+                   .filter(warehouse__division=div).values_list('sku_id', flat=True))
+        for sku_id in stock_map:
+            if stock_map[sku_id] > 0 and sku_id not in sold:
+                total += 1
+                if len(rows) < limit:
+                    rows.append({'sku_id': sku_id, 'stock': stock_map[sku_id]})
+    elif code == 'no_stock':
+        sel = AssortmentResultItem.objects.filter(task=task, selected=True)
+        for sku_id in sel.values_list('sku_id', flat=True):
+            if stock_map.get(sku_id, 0.0) <= 0:
+                total += 1
+                if len(rows) < limit:
+                    rows.append({'sku_id': sku_id, 'stock': 0.0})
+
+    # attach names in one query
+    ids = [r['sku_id'] for r in rows]
+    info = {s.pk: (s.exchange_code, s.name, s.product_group_id, s.unit_of_measure)
+            for s in SKU.objects.filter(pk__in=ids)}
+    from apps.nomenclature.models import ProductGroup
+    pgs = {p.pk: p.name for p in ProductGroup.objects.all()}
+    for r in rows:
+        code_, name, pgid, uom = info.get(r['sku_id'], (None, None, None, None))
+        r['exchange_code'] = code_
+        r['name'] = name
+        r['group'] = pgs.get(pgid)
+        r['uom'] = uom
+
+    rows.sort(key=lambda r: -(r.get('ratio') or 0))
+    return JsonResponse({'rows': rows, 'total': total, 'code': code, 'division': div})
 
 
 @login_required
 @access.division_required
 def kpi_api(request):
-    """Legacy KPI endpoint kept for the old dashboard widgets."""
+    """Legacy KPI endpoint kept for older widgets."""
     from apps.nomenclature.models import SKU
     from apps.sales.models import SalesHistory
     from apps.assortment.models import AssortmentResultItem
@@ -464,8 +751,7 @@ def kpi_api(request):
     return JsonResponse({
         'total_skus': SKU.objects.filter(is_active=True).count(),
         'total_sales_records': SalesHistory.objects.count(),
-        'total_revenue': float(SalesHistory.objects.aggregate(
-            t=Sum('revenue'))['t'] or 0),
+        'total_revenue': float(SalesHistory.objects.aggregate(t=Sum('revenue'))['t'] or 0),
         'assortment_count': AssortmentResultItem.objects.filter(selected=True).count(),
         'monthly_sales': monthly,
     })

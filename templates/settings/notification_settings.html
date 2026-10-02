@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Шаблоны уведомлений — Настройки{% endblock %}
+
+{% block content %}
+<div class="p-6">
+    <div class="flex items-center gap-3 mb-6">
+        <a href="{% url 'core:settings_list' %}" class="text-blue-600 hover:text-blue-800">
+            <i class="fas fa-arrow-left"></i>
+        </a>
+        <h1 class="text-2xl font-bold">Шаблоны уведомлений</h1>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6 max-w-4xl">
+        <p class="text-sm text-gray-600 mb-4">
+            Шаблоны сообщений, которые отправляются по расписанию или вручную.
+            Управление шаблонами выполняется в админке.
+        </p>
+
+        <div class="border rounded divide-y">
+            {% for t in templates %}
+            <div class="px-4 py-3">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="font-medium text-sm">{{ t.name }}</span>
+                        <span class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">
+                            {{ t.get_channel_display }}
+                        </span>
+                        {% if t.is_active %}
+                        <span class="text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-800">активен</span>
+                        {% else %}
+                        <span class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">выключен</span>
+                        {% endif %}
+                    </div>
+                    <a href="{% url 'admin:notifications_notificationtemplate_change' t.pk %}"
+                       class="text-xs text-blue-600 hover:underline">изменить</a>
+                </div>
+                {% if t.subject %}
+                <div class="text-xs text-gray-600 mt-1">Тема: {{ t.subject }}</div>
+                {% endif %}
+                <pre class="text-xs text-gray-500 bg-gray-50 rounded p-2 mt-1.5 overflow-x-auto whitespace-pre-wrap">{{ t.body_template }}</pre>
+            </div>
+            {% empty %}
+            <div class="px-4 py-6 text-sm text-gray-500">
+                Шаблонов пока нет.
+                <a href="{% url 'admin:notifications_notificationtemplate_add' %}"
+                   class="text-blue-600 hover:underline ml-1">Создать в админке</a>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}
