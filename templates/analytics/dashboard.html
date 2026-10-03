@@ -18,9 +18,15 @@
     </div>
 </div>
 
+<!-- ============================== ВКЛАДКИ ============================== -->
+<div class="flex gap-1 mb-3">
+    <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
+    <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
+</div>
+
 <!-- ============================== ФИЛЬТРЫ =============================== -->
 <div id="filters" class="hidden bg-white rounded-lg shadow p-4 mb-4">
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div id="filters-all" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div>
             <label class="block text-xs font-medium text-gray-600 mb-2">Период</label>
             <div id="period-opts" class="flex flex-wrap gap-1.5"></div>
@@ -68,6 +74,8 @@
     </div>
 </div>
 
+<div id="tabpane-all">
+
 <!-- ======================= ПРЕДУПРЕЖДЕНИЯ (ПРАВИЛА) ===================== -->
 <div id="alerts-box" class="bg-white rounded-lg shadow mb-4" style="display:none">
     <div class="px-4 py-2.5 border-b flex items-center justify-between">
@@ -77,27 +85,6 @@
         <span class="text-xs text-gray-400">проверки по фиксированным порогам</span>
     </div>
     <ul class="divide-y divide-gray-100" id="alerts"></ul>
-</div>
-
-<!-- ============================== ГРАФИКИ ============================== -->
-<div class="grid grid-cols-1 gap-4 mb-4">
-    <div class="bg-white rounded-lg shadow p-4">
-        <h3 class="font-semibold text-sm mb-3">Продажи по месяцам</h3>
-        <div style="position:relative;height:280px;width:100%">
-            <canvas id="trendChart"></canvas>
-        </div>
-    </div>
-</div>
-
-<!-- ============================== КЛИЕНТЫ ============================== -->
-<div class="bg-white rounded-lg shadow mb-8">
-    <div class="px-4 py-2.5 border-b">
-        <h2 class="font-semibold text-sm">Клиенты по каналам сбыта</h2>
-        <p class="text-xs text-gray-400 mt-0.5">
-            Клиенты с долей выше порога в своём канале. Строка «Прочие» — всё, что ниже порога.
-        </p>
-    </div>
-    <div class="divide-y divide-gray-100" id="clients"></div>
 </div>
 
 <!-- ============ ГРУППЫ: АССОРТИМЕНТ, ПРОДАЖИ, ЗАПАС ПО МЕСЯЦАМ ======== -->
@@ -139,6 +126,106 @@
     </div>
 </div>
 
+</div><!-- /tabpane-all -->
+
+
+<!-- ======================= ПОДРАЗДЕЛЕНИЕ ПОДРОБНО ======================== -->
+<div id="tabpane-div" class="hidden">
+
+    <!-- свои отборы: период, подразделение, номенклатурная группа -->
+    <div class="bg-white rounded-lg shadow p-4 mb-4">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-2">Период</label>
+                <div id="div-period-opts" class="flex flex-wrap gap-1.5"></div>
+                <div class="mt-2 flex gap-1.5 items-center">
+                    <input type="date" id="div-from" class="border rounded px-2 py-1 text-xs">
+                    <span class="text-gray-400">—</span>
+                    <input type="date" id="div-to" class="border rounded px-2 py-1 text-xs">
+                    <button id="div-apply-custom" class="px-2 py-1 border rounded text-xs hover:bg-gray-50">Применить</button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-2">Подразделение</label>
+                <select id="div-select" class="w-full border rounded px-2 py-1.5 text-sm"></select>
+                <p class="text-xs text-gray-400 mt-1.5">Данные только этого подразделения, вплоть до каждого артикула.</p>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-2">
+                    Номенклатурные группы <span id="div-grp-count" class="text-gray-400"></span>
+                </label>
+                <div id="div-grp-list" class="max-h-32 overflow-y-auto border rounded p-2 space-y-0.5"></div>
+                <div class="mt-1.5 flex gap-2 text-xs">
+                    <button data-divall="1" class="text-blue-600 hover:underline">выбрать все</button>
+                    <button data-divnone="1" class="text-gray-500 hover:underline">снять все</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- итоги по подразделению -->
+    <div id="div-summary" class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4"></div>
+
+    <!-- продажи по дням (гистограммы) + остатки (линия) -->
+    <div class="bg-white rounded-lg shadow p-4 mb-4">
+        <div class="flex items-center justify-between mb-1">
+            <h3 class="font-semibold text-sm">Продажи и остатки по дням</h3>
+            <span class="text-xs text-gray-400" id="div-chart-note"></span>
+        </div>
+        <p class="text-xs text-gray-400 mb-3" id="div-unit-note"></p>
+        <div style="position:relative;height:340px;width:100%">
+            <canvas id="dailyChart"></canvas>
+        </div>
+        <p class="text-xs text-gray-400 mt-2">
+            Столбцы — продажи за день. Линия — остаток на конец дня. Остаток переносится с последней
+            выгрузки: склад присылает позицию, только когда баланс изменился, поэтому в «тихие» дни
+            линия повторяет предыдущее значение, а не падает в ноль.
+        </p>
+    </div>
+
+    <!-- нормативы по месяцам: ступеньки -->
+    <div class="bg-white rounded-lg shadow p-4 mb-4">
+        <h3 class="font-semibold text-sm mb-1">Остаток и нормативы по месяцам</h3>
+        <p class="text-xs text-gray-400 mb-3" id="std-note"></p>
+        <div style="position:relative;height:320px;width:100%">
+            <canvas id="standardsChart"></canvas>
+        </div>
+    </div>
+
+    <!-- клиенты этого подразделения -->
+    <div class="bg-white rounded-lg shadow mb-4">
+        <div class="px-4 py-2.5 border-b">
+            <h2 class="font-semibold text-sm">Клиенты по каналам сбыта</h2>
+            <p class="text-xs text-gray-400 mt-0.5">
+                Клиенты с долей выше порога в своём канале. Строка «Прочие» — всё, что ниже порога.
+            </p>
+        </div>
+        <div class="divide-y divide-gray-100" id="div-clients"></div>
+    </div>
+
+    <!-- вплоть до артикула -->
+    <div class="bg-white rounded-lg shadow mb-8">
+        <div class="px-4 py-2.5 border-b flex items-center justify-between">
+            <div>
+                <h2 class="font-semibold text-sm">Артикулы</h2>
+                <p class="text-xs text-gray-400 mt-0.5" id="sku-note"></p>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+                <label class="text-gray-600">Показывать:</label>
+                <select id="sku-filter" class="border rounded px-2 py-1">
+                    <option value="all">все</option>
+                    <option value="matrix">только из матрицы</option>
+                    <option value="edited">с ручной правкой</option>
+                    <option value="new">новинки</option>
+                    <option value="over">перезапас (&gt;5× СЗ)</option>
+                    <option value="under">недозапас (&lt;0,2× СЗ)</option>
+                </select>
+            </div>
+        </div>
+        <div class="overflow-x-auto" id="sku-table" style="max-height:640px;overflow-y:auto"></div>
+    </div>
+</div><!-- /tabpane-div -->
+
 <!-- ====================== ДРАЛЛДАУН ПО ПРАВИЛУ ====================== -->
 <div id="drill" class="hidden bg-white rounded-lg shadow mb-8">
     <div class="px-4 py-2.5 border-b flex items-center justify-between">
@@ -156,7 +243,7 @@ const F = {
   divisions: null, groups: null,      // null = all selected
   clientShare: 0.05,
 };
-let DATA = null, trendChart = null;
+let DATA = null;
 
 const NF = new Intl.NumberFormat('ru-RU');
 const NF1 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:1, maximumFractionDigits:1});
@@ -177,18 +264,6 @@ function fmtMoney(v){
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
   .replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-/** '—' instead of '0' when the backend said "no data". */
-function nz(v,f){ return (v===null||v===undefined) ? '—' : f(v); }
-
-function unitChips(obj, fmt){
-  const keys = Object.keys(obj||{});
-  if (!keys.length) return '<span class="text-gray-300">—</span>';
-  return keys.map(k => `<span class="inline-block mr-2.5 whitespace-nowrap">
-      <span class="text-gray-400">${esc(k)}</span>
-      <span class="font-medium">${fmt(obj[k])}</span></span>`).join('');
-}
-
-// ------------------------------------------------------------- filter panel
 function renderFilters(d){
   const p = document.getElementById('period-opts');
   if (!p.dataset.ready) {
@@ -306,69 +381,6 @@ function renderAlerts(d){
 }
 
 // ------------------------------------------------------- divisions: cards/table
-
-// ----------------------------------------------------------------- charts
-function renderTrend(d){
-  if (trendChart) { trendChart.destroy(); trendChart = null; }
-  const months = [...new Set(Object.values(d.trend).flat().map(p=>p.month))].sort();
-  if (!months.length) { document.getElementById('trendChart').style.display='none'; return; }
-  document.getElementById('trendChart').style.display = '';
-  const cols = ['#2563eb','#dc2626','#059669','#d97706','#7c3aed','#0891b2'];
-  DASH_DIVS = d.divisions;
-  trendChart = new Chart(document.getElementById('trendChart'), {
-    type:'line',
-    data:{ labels: months, datasets: d.divisions.map((dv,i)=>({
-      label: dv,
-      data: months.map(m => { const p=(d.trend[dv]||[]).find(x=>x.month===m); return p?p.revenue:0; }),
-      borderColor: cols[i%cols.length], backgroundColor: cols[i%cols.length],
-      tension:.3, borderWidth:2, pointRadius:2,
-    }))},
-    options:{ responsive:true, maintainAspectRatio:false, aspectRatio:2,
-      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } } },
-      scales:{ y:{ ticks:{ callback:v=>fmtMoney(v), font:{size:9} } },
-               x:{ ticks:{ font:{size:9}, maxRotation:0 } } } },
-  });
-}
-let DASH_DIVS = [];
-
-
-// ----------------------------------------------------------------- clients
-function renderClients(d){
-  const box = document.getElementById('clients');
-  if (!d.clients.length) { box.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
-  box.innerHTML = d.clients.map(b => {
-    const merged = b.channel_variants.length > 1
-      ? `<span class="ml-2 text-xs text-gray-400">в выгрузке: ${b.channel_variants.map(esc).join(' · ')}</span>` : '';
-    const head = `<div class="px-4 py-2 bg-gray-50 flex items-center justify-between">
-        <span class="font-medium text-sm">${esc(b.channel)}${merged}</span>
-        <span class="text-xs text-gray-500">выручка ${fmtMoney(b.channel_revenue)} ₽ ·
-          порог ${fmtPct(d.client_threshold,0)} · показано ${b.clients.length}</span></div>`;
-    const rows = b.clients.map(c => `<tr class="border-t hover:bg-gray-50">
-        <td class="px-4 py-1.5 font-mono">${esc(c.client)}</td>
-        <td class="px-4 py-1.5 text-right">${fmtInt(c.qty)}</td>
-        <td class="px-4 py-1.5 text-right">${fmtMoney(c.revenue)}</td>
-        <td class="px-4 py-1.5 text-right">${fmtMoney(c.profit)}</td>
-        <td class="px-4 py-1.5 text-right font-medium">${fmtPct(c.share,1)}</td>
-        <td class="px-4 py-1.5 w-32"><div class="bg-gray-100 rounded" style="height:8px">
-          <div class="rounded" style="width:${(c.share*100).toFixed(1)}%;height:8px;background:#2563eb"></div></div></td>
-      </tr>`).join('');
-    const other = `<tr class="border-t bg-gray-50 text-gray-500">
-        <td class="px-4 py-1.5 text-xs">Прочие (ниже порога)</td>
-        <td class="px-4 py-1.5 text-right text-xs">${fmtInt(b.others.qty)}</td>
-        <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.revenue)}</td>
-        <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.profit)}</td>
-        <td class="px-4 py-1.5 text-right text-xs">${fmtPct(b.others.share,1)}</td>
-        <td class="px-4 py-1.5"></td></tr>`;
-    return head + `<div class="overflow-x-auto"><table class="w-full text-xs">
-      <thead class="bg-white"><tr>
-        <th class="px-4 py-1.5 text-left">Клиент</th>
-        <th class="px-4 py-1.5 text-right">Объём</th>
-        <th class="px-4 py-1.5 text-right">Выручка, ₽</th>
-        <th class="px-4 py-1.5 text-right">Прибыль, ₽</th>
-        <th class="px-4 py-1.5 text-right">Доля</th><th class="px-4 py-1.5 w-32"></th>
-      </tr></thead><tbody>${rows}${other}</tbody></table></div>`;
-  }).join('');
-}
 
 // ------------- divisions -> groups -> months ------------------------------
 const openGroups = new Set();          // "division||group" keys that are expanded
@@ -545,6 +557,345 @@ function renderGroupMatrix(d){
     + 'Покрытие считается от средних продаж в день за весь период. Нажмите на группу, чтобы увидеть месяцы.';
 }
 
+
+// ===================== TAB 2: ONE DIVISION IN DETAIL ======================
+const D2 = { period:'12', from:null, to:null, division:'', groups:null, skuFilter:'all' };
+let DIV = null, dailyChart = null, stdChart = null;
+
+function renderDivPeriods(d){
+  const box = document.getElementById('div-period-opts');
+  if (!box.dataset.ready) {
+    box.dataset.ready = '1';
+    d.period_choices.forEach(c => {
+      const b = document.createElement('button');
+      b.dataset.value = c.value;
+      b.className = 'px-2 py-1 border rounded text-xs';
+      b.textContent = c.label;
+      if (!c.available) { b.disabled = true; b.className += ' opacity-40 cursor-not-allowed'; }
+      b.onclick = () => { D2.period = c.value; D2.from = null; D2.to = null; loadDivision(); };
+      box.appendChild(b);
+    });
+  }
+  box.querySelectorAll('button').forEach(b => {
+    const on = b.dataset.value === D2.period;
+    b.className = 'px-2 py-1 border rounded text-xs ' + (on ? 'bg-gray-800 text-white' : 'bg-white hover:bg-gray-50');
+  });
+  const f = document.getElementById('div-from'), t2 = document.getElementById('div-to');
+  [f,t2].forEach(el => { el.min = d.data_range.first; el.max = d.data_range.last; });
+  if (!D2.from) f.value = d.window.start;
+  if (!D2.to) t2.value = d.window.end;
+
+  const sel = document.getElementById('div-select');
+  if (!sel.dataset.ready) {
+    sel.dataset.ready = '1';
+    d.divisions_all.forEach(x => sel.add(new Option(x, x)));
+  }
+  if (D2.division && [...sel.options].some(o => o.value === D2.division)) sel.value = D2.division;
+  else if (!D2.division && sel.options.length) { D2.division = sel.options[0].value; sel.value = D2.division; }
+
+  const gl = document.getElementById('div-grp-list');
+  if (!gl.dataset.ready) {
+    gl.dataset.ready = '1';
+    d.groups_all.forEach(x => {
+      const l = document.createElement('label');
+      l.className = 'flex items-center gap-1.5 text-xs cursor-pointer';
+      l.innerHTML = `<input type="checkbox" value="${esc(x)}"> <span>${esc(x)}</span>`;
+      l.querySelector('input').onchange = readDivGroups;
+      gl.appendChild(l);
+    });
+  }
+  gl.querySelectorAll('input').forEach(i => { i.checked = !D2.groups || D2.groups.includes(i.value); });
+  document.getElementById('div-grp-count').textContent =
+    `${(D2.groups || d.groups_all).length} из ${d.groups_all.length}`;
+}
+
+function readDivGroups(){
+  const box = document.getElementById('div-grp-list');
+  const checked = [...box.querySelectorAll('input:checked')].map(i => i.value);
+  const all = [...box.querySelectorAll('input')].map(i => i.value);
+  D2.groups = (checked.length === all.length) ? null : checked;
+  loadDivision();
+}
+
+function divQuery(){
+  const p = new URLSearchParams();
+  p.set('period', D2.period);
+  if (D2.period === 'custom' && D2.from && D2.to) { p.set('from', D2.from); p.set('to', D2.to); }
+  if (D2.division) p.set('division', D2.division);
+  if (D2.groups) p.set('groups', D2.groups.join(','));
+  return p.toString();
+}
+
+function renderDivSummary(d){
+  const s = d.summary, u = d.primary_unit;
+  const card = (label, value, sub) => `
+    <div class="bg-white rounded-lg shadow p-3">
+      <div class="text-xs text-gray-500">${label}</div>
+      <div class="font-semibold text-lg">${value}</div>
+      <div class="text-[10px] text-gray-400">${sub || ''}</div>
+    </div>`;
+  document.getElementById('div-summary').innerHTML = [
+    card('Продажи за период', fmtInt(s.sales_qty) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : ''), `${d.window.start} — ${d.window.end}`),
+    card('Выручка', fmtMoney(s.sales_revenue) + ' ₽', 'за период'),
+    card('Остаток на конец', fmtInt(s.stock_by_unit[u]) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : '—'),
+         `остатки на ${d.stock_date || '—'}`),
+    card('Покрытие', s.coverage_days == null ? '—' : fmtInt(s.coverage_days) + ' дн',
+         u ? `запас ÷ ${fmtInt(Math.round(s.daily_qty || 0))} ${esc(u)} в день` : ''),
+    card('В матрице', fmtInt(s.in_matrix) + ` <span class="text-xs text-gray-400">из ${fmtInt(d.sku_total)}</span>`,
+         s.matrix_edits ? `правок: ${s.matrix_edits} · новинок: ${s.is_new}` : `новинок: ${s.is_new}`),
+  ].join('');
+}
+
+function renderDailyChart(d){
+  if (dailyChart) { dailyChart.destroy(); dailyChart = null; }
+  const cv = document.getElementById('dailyChart');
+  const labels = d.series.map(x => x.date);
+  const unit = d.primary_unit;
+  const cols = ['#2563eb','#059669','#d97706','#7c3aed'];
+
+  // sales and stock live on different scales, so the stock line goes on its own
+  // axis - otherwise the balance (hundreds of thousands) flattens the sales bars
+  const ds = [
+    { type:'bar', label:`Продажи (${unit || 'ед.'})`, yAxisID:'y',
+      data: d.series.map(x => unit ? (x.sales_qty_by_unit ? x.sales_qty_by_unit[unit] : null) : x.sales_qty),
+      backgroundColor:'#93c5fd', borderRadius:1, order:2 },
+    { type:'line', label:`Остаток (${unit || 'ед.'})`, yAxisID:'y1',
+      data: d.series.map(x => (unit ? x.stock_by_unit[unit] : null)),
+      borderColor:'#dc2626', backgroundColor:'#dc2626', borderWidth:2,
+      pointRadius:0, tension:0, stepped:true, order:1 },
+  ];
+  dailyChart = new Chart(cv, {
+    data:{ labels, datasets: ds },
+    options:{
+      responsive:true, maintainAspectRatio:false, aspectRatio:2.6,
+      interaction:{ mode:'index', intersect:false },
+      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } },
+        tooltip:{ callbacks:{ title:(it)=> it[0].label,
+          label:(c)=> ` ${c.dataset.label}: ${fmtInt(c.parsed.y)}` } } },
+      scales:{
+        y:{ position:'left', ticks:{ callback:v=>fmtInt(v), font:{size:9} },
+            title:{ display:true, text:`Продажи, ${unit||''}/день`, font:{size:9} } },
+        y1:{ position:'right', grid:{ drawOnChartArea:false },
+             ticks:{ callback:v=>fmtInt(v), font:{size:9} },
+             title:{ display:true, text:`Остаток, ${unit||''}`, font:{size:9} } },
+        x:{ ticks:{ maxRotation:0, autoSkip:true, maxTicksLimit:12, font:{size:9} } } },
+    },
+  });
+  document.getElementById('div-chart-note').textContent =
+    `${d.series.length} дн · остаток перенесён с последней выгрузки`;
+  document.getElementById('div-unit-note').innerHTML =
+    `Покрытие и линия остатка считаются в единице <b>${esc(unit || '—')}</b> — `
+    + `у подразделения несколько единиц, и одна цифра без указания единицы вводила бы в заблуждение. `
+    + (d.units.length > 1 ? `В выборке: ${d.units.map(esc).join(', ')}.` : '');
+}
+
+function renderStandardsChart(d){
+  if (stdChart) { stdChart.destroy(); stdChart = null; }
+  const unit = d.primary_unit;
+  const m = d.monthly_standards;
+  document.getElementById('std-note').innerHTML = d.task.standards_ready
+    ? `Значения по месяцам, ${esc(unit||'')}. Линии ступенчатые: норматив рассчитан один раз `
+      + `на выбранный период — помесячной истории расчёта в базе нет, поэтому все месяцы `
+      + `показывают один и тот же расчёт. Шкала одна, так что высоту линий можно сравнивать `
+      + `между собой. Если две линии совпали, значит суммы нормативов за месяц равны.`
+    : 'Нет рассчитанных нормативов для этого подразделения и периода.';
+
+  const pick = (key) => m.map(x => {
+    const v = (x[key] || {})[unit];
+    return v == null ? null : v;
+  });
+  stdChart = new Chart(document.getElementById('standardsChart'), {
+    data:{
+      labels: m.map(x => x.month),
+      datasets:[
+        { type:'line', label:`Остаток (${unit||''})`, data: m.map(x => (x.stock_by_unit||{})[unit] ?? null),
+          borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,.08)', borderWidth:2,
+          pointRadius:2, stepped:true, fill:true, yAxisID:'y' },
+        // Turnover is a ratio, not a quantity, so it gets its own axis on the
+        // right: days of trading per stock unit, i.e. how many times the balance
+        // turns over in that month.
+        { type:'line', label:'Оборачиваемость', data: m.map(x => {
+            const st = (x.stock_by_unit||{})[unit];
+            return (x.sales_qty && st != null && st > 0) ? x.sales_qty / st : null;
+          }),
+          borderColor:'#0891b2', borderWidth:2, pointRadius:2, stepped:true,
+          yAxisID:'y2' },
+        // Offset the dashed line so it stays visible where two series nearly
+        // coincide - at this scale the two sit within a pixel of each other and
+        // the maximum looked like it was missing.
+        { type:'line', label:'Страховой запас', data: pick('safety_stock'),
+          borderColor:'#059669', borderWidth:2.5, pointRadius:3, stepped:true, borderDash:[] },
+        { type:'line', label:'Максимальный запас', data: pick('max_stock'),
+          borderColor:'#7c3aed', borderWidth:1.5, borderDash:[8,5], pointRadius:4,
+          stepped:true, pointStyle:'rectRot' },
+      ],
+    },
+    options:{ responsive:true, maintainAspectRatio:false, aspectRatio:2.6,
+      interaction:{ mode:'index', intersect:false },
+      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } },
+        tooltip:{ callbacks:{ label:(c)=> c.dataset.yAxisID === 'y2'
+          ? ` Оборачиваемость: ${fmt2(c.parsed.y)}×`
+          : ` ${c.dataset.label}: ${fmtInt(c.parsed.y)}` } } },
+      scales:{
+        y:{ ticks:{ callback:v=>fmtInt(v), font:{size:9} },
+            title:{ display:true, text:`Количество, ${unit||''}`, font:{size:9} } },
+        y2:{ position:'right', grid:{ drawOnChartArea:false },
+             ticks:{ callback:v=>fmt1(v)+'×', font:{size:9} },
+             title:{ display:true, text:'Оборачиваемость', font:{size:9} } },
+        x:{ ticks:{ font:{size:9}, maxRotation:0 } } } },
+  });
+}
+
+function renderDivClients(d){
+  const box = document.getElementById('div-clients');
+  if (!d.clients.length) { box.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
+  box.innerHTML = d.clients.map(b => {
+    const head = `<div class="px-4 py-2 bg-gray-50 flex items-center justify-between">
+        <span class="font-medium text-sm">${esc(b.channel)}</span>
+        <span class="text-xs text-gray-500">выручка ${fmtMoney(b.channel_revenue)} ₽ · показано ${b.clients.length}</span></div>`;
+    const rows = b.clients.map(c => `<tr class="border-t hover:bg-gray-50">
+        <td class="px-4 py-1.5 font-mono">${esc(c.client)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtInt(c.qty)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtMoney(c.revenue)}</td>
+        <td class="px-4 py-1.5 text-right">${fmtPct(c.share,1)}</td></tr>`).join('');
+    const other = `<tr class="border-t bg-gray-50 text-gray-500">
+        <td class="px-4 py-1.5 text-xs">Прочие (ниже порога)</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtInt(b.others.qty)}</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtMoney(b.others.revenue)}</td>
+        <td class="px-4 py-1.5 text-right text-xs">${fmtPct(b.others.share,1)}</td></tr>`;
+    return head + `<div class="overflow-x-auto"><table class="w-full text-xs">
+      <thead class="bg-white"><tr>
+        <th class="px-4 py-1.5 text-left">Клиент</th>
+        <th class="px-4 py-1.5 text-right">Объём</th>
+        <th class="px-4 py-1.5 text-right">Выручка, ₽</th>
+        <th class="px-4 py-1.5 text-right">Доля</th>
+      </tr></thead><tbody>${rows}${other}</tbody></table></div>`;
+  }).join('');
+}
+
+const SKU_COLS = [
+  { key:'exchange_code', label:'Код', type:'t' },
+  { key:'name',          label:'Наименование', type:'t' },
+  { key:'group',         label:'Группа', type:'t' },
+  { key:'abc',           label:'ABC', type:'t' },
+  { key:'in_matrix',     label:'Матрица', type:'b' },
+  { key:'matrix_edit',   label:'Правка', type:'b' },
+  { key:'sales_qty',     label:'Продажи', type:'n' },
+  { key:'sales_revenue', label:'Выручка', type:'m' },
+  { key:'stock',         label:'Остаток', type:'n' },
+  { key:'safety_stock',  label:'СЗ', type:'n' },
+  { key:'reorder_point', label:'ТЗ', type:'n' },
+  { key:'max_stock',     label:'Макс', type:'n' },
+  { key:'stock_ratio',   label:'× СЗ', type:'f' },
+  { key:'mape',          label:'MAPE', type:'p' },
+];
+let skuSort = { key:'sales_revenue', dir:-1 };
+
+function filterSkus(rows){
+  const f = D2.skuFilter;
+  if (f === 'matrix') return rows.filter(r => r.in_matrix);
+  if (f === 'edited') return rows.filter(r => r.matrix_edit);
+  if (f === 'new')    return rows.filter(r => r.is_new);
+  if (f === 'over')   return rows.filter(r => r.stock_ratio != null && r.stock_ratio > 5);
+  if (f === 'under')  return rows.filter(r => r.stock_ratio != null && r.stock_ratio < 0.2);
+  return rows;
+}
+
+function renderSkuTable(d){
+  const el = document.getElementById('sku-table');
+  const rows = filterSkus(d.skus || []);
+  rows.sort((a,b) => {
+    const c = SKU_COLS.find(x => x.key === skuSort.key) || SKU_COLS[0];
+    const av = a[c.key], bv = b[c.key];
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    if (c.type === 't') return skuSort.dir * String(av).localeCompare(String(bv));
+    if (c.type === 'b') return skuSort.dir * (Number(av) - Number(bv));
+    return skuSort.dir * (Number(av) - Number(bv));
+  });
+  const unit = d.primary_unit || '';
+  document.getElementById('sku-note').textContent =
+    `${fmtInt(rows.length)} из ${fmtInt(d.sku_total)} SKU · объёмы в ${unit || 'натуральных единицах'}`;
+  const cell = (r, c) => {
+    let v;
+    if (c.key === 'in_matrix')      v = r.in_matrix ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
+    else if (c.key === 'matrix_edit') v = r.matrix_edit ? '<i class="fas fa-pen text-blue-600" title="ручная правка"></i>' : '<span class="text-gray-300">—</span>';
+    else if (c.key === 'stock_ratio') {
+      v = r.stock_ratio == null ? '—'
+          : `<span class="${r.stock_ratio > 5 ? 'text-red-600 font-semibold' : r.stock_ratio < 0.2 ? 'text-amber-600' : ''}">${fmt1(r.stock_ratio)}×</span>`;
+    }
+    else if (c.key === 'mape')        v = r.mape == null ? '—' : fmtPct(r.mape/100, 0);
+    else if (c.key === 'sales_revenue') v = fmtMoney(r.sales_revenue);
+    else if (c.key === 'name')        v = esc(r.name || '—');
+    else if (c.key === 'sales_qty' || c.key === 'stock' || c.key === 'safety_stock'
+          || c.key === 'reorder_point' || c.key === 'max_stock') v = fmtInt(r[c.key]);
+    else v = esc(r[c.key] == null ? '—' : r[c.key]);
+    const al = c.type === 't' ? 'text-left' : 'text-right';
+    return `<td class="px-2.5 py-1 ${al}">${v}</td>`;
+  };
+  el.innerHTML = `<table class="w-full text-xs">
+    <thead class="bg-gray-50 sticky top-0 z-10"><tr>
+    ${SKU_COLS.map(c => `<th data-k="${c.key}" class="px-2.5 py-2 ${c.type==='t'?'text-left':'text-right'}
+      cursor-pointer select-none whitespace-nowrap hover:bg-gray-100">${c.label}
+      <span class="text-gray-400">${c.key===skuSort.key ? (skuSort.dir>0?'↑':'↓') : ''}</span></th>`).join('')}
+    <th class="px-2.5 py-2 text-left bg-gray-50">Ед.</th></tr></thead><tbody>
+    ${rows.slice(0, 400).map(r => `<tr class="border-t hover:bg-gray-50">
+      ${SKU_COLS.map(c => cell(r, c)).join('')}
+      <td class="px-2.5 py-1 text-left text-gray-400">${esc(r.uom || '')}</td></tr>`).join('')}
+    </tbody></table>${rows.length > 400
+      ? '<div class="px-4 py-2 text-xs text-gray-400">Показаны первые 400 — уточните отбор, чтобы увидеть остальные.</div>' : ''}`;
+  el.querySelectorAll('th[data-k]').forEach(th => {
+    th.onclick = () => {
+      const k = th.dataset.k;
+      skuSort = { key:k, dir: skuSort.key === k ? -skuSort.dir : -1 };
+      renderSkuTable(DIV);
+    };
+  });
+}
+
+async function loadDivision(){
+  const res = await fetch('/api/division/?' + divQuery(), { credentials:'same-origin' });
+  if (!res.ok) return;
+  DIV = await res.json();
+  const d = DIV;
+  renderDivPeriods(d);
+  renderDivSummary(d);
+  renderDailyChart(d);
+  renderStandardsChart(d);
+  renderDivClients(d);
+  renderSkuTable(d);
+}
+
+// ------------------------------------------------------------- tab switch
+function showTab(which){
+  const all = which === 'all';
+  document.getElementById('tabpane-all').classList.toggle('hidden', !all);
+  document.getElementById('tabpane-div').classList.toggle('hidden', all);
+  const ta = document.getElementById('tab-all'), td = document.getElementById('tab-div');
+  ta.className = 'px-4 py-2 rounded text-sm font-medium ' + (all ? 'bg-gray-800 text-white' : 'bg-white shadow');
+  td.className = 'px-4 py-2 rounded text-sm font-medium ' + (!all ? 'bg-gray-800 text-white' : 'bg-white shadow');
+  if (!all && !DIV) loadDivision();
+}
+document.getElementById('tab-all').onclick = () => showTab('all');
+document.getElementById('tab-div').onclick = () => showTab('div');
+document.getElementById('div-select').onchange = e => { D2.division = e.target.value; loadDivision(); };
+document.getElementById('div-apply-custom').onclick = () => {
+  const f = document.getElementById('div-from').value, t2 = document.getElementById('div-to').value;
+  if (!f || !t2 || f > t2) return;
+  D2.from = f; D2.to = t2; D2.period = 'custom'; loadDivision();
+};
+document.getElementById('sku-filter').onchange = e => {
+  D2.skuFilter = e.target.value;
+  if (DIV) renderSkuTable(DIV);
+};
+document.querySelectorAll('[data-divall],[data-divnone]').forEach(b => {
+  b.onclick = () => {
+    const all = b.hasAttribute('data-divall');
+    document.querySelectorAll('#div-grp-list input').forEach(i => { i.checked = all; });
+    readDivGroups();
+  };
+});
+
 // ------------------------------------------------------------------ drill
 async function openDrill(code, division){
   if (!division) division = (DATA.divisions && DATA.divisions[0]) || '';
@@ -601,8 +952,7 @@ async function load(){
   // Each block renders independently: if one throws the others still appear and
   // the broken one says so, instead of the page going completely empty.
   const blocks = [
-    ['filters', renderFilters], ['alerts', renderAlerts], ['trend', renderTrend],
-    ['clients', renderClients], ['group_matrix', renderGroupMatrix],
+    ['filters', renderFilters], ['alerts', renderAlerts], ['group_matrix', renderGroupMatrix],
   ];
   blocks.forEach(([name, fn]) => {
     try { fn(d); }

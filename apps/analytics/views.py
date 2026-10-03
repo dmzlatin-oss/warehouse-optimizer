@@ -23,6 +23,7 @@ Only divisions that actually trade are listed - the registry holds 41 divisions,
 but today two carry transactions and empty rows would be noise.
 """
 
+import calendar
 from collections import OrderedDict
 from datetime import date, timedelta
 
@@ -1019,6 +1020,361 @@ def _clients_by_channel(sales, threshold):
                        'share': (o_rev / ch_rev) if ch_rev else None},
         })
     return blocks
+
+
+# --------------------------------------------------------------------------
+# One division in detail: daily chart, standards, clients, SKU list
+# --------------------------------------------------------------------------
+def _division_series(start, end, division, groups, snap):
+    """Daily sales, revenue and the carried stock balance for one division.
+
+    Stock is carried forward. The warehouse uploads a row only when a balance
+    changed, so a day with no upload still holds the previous balance; summing
+    the rows of one day would drop the warehouse to zero on every quiet day and
+    the chart would be unreadable.
+
+    All rows up to the snapshot are kept, not just the newest per SKU: a SKU last
+    uploaded before the window still holds stock during the window, and keeping
+    only its final row would leave earlier days at zero.
+
+    Sales stay on the days they happened (they are events), so the histogram and
+    the stock line share an axis without either being distorted.
+    """
+    import datetime as _dt
+
+    from apps.sales.models import SalesHistory
+    from apps.stock.models import StockLevel
+
+    sales = SalesHistory.objects.filter(date__gte=start, date__lte=end,
+                                        warehouse__division=division)
+    if groups:
+        sales = sales.filter(sku__product_group__name__in=groups)
+
+    per_day = {}
+    for r in (sales.values('date', 'sku__unit_of_measure')
+              .annotate(qty=Sum('quantity'), rev=Sum('revenue'))
+              .order_by('date')):
+        cell = per_day.setdefault(r['date'], {'qty': 0.0, 'rev': 0.0, 'by_unit': {}})
+        q = _f(r['qty']) or 0.0
+        cell['qty'] += q
+        cell['rev'] += _f(r['rev']) or 0.0
+        u = r['sku__unit_of_measure'] or '(без ед.)'
+        cell['by_unit'][u] = cell['by_unit'].get(u, 0.0) + q
+
+    stock_qs = StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
+    if groups:
+        stock_qs = stock_qs.filter(sku__product_group__name__in=groups)
+    rows = {}
+    units = set()
+    for sku_id, g, uom, q, d in (stock_qs.values_list('sku_id', 'sku__product_group__name',
+                                                       'sku__unit_of_measure',
+                                                       'stock_quantity', 'date')
+                                 .order_by('sku_id', 'date')):
+        if groups and g not in groups:
+            continue
+        rows.setdefault((sku_id, uom or '(без ед.)'), []).append((d, _f(q) or 0.0))
+        if uom:
+            units.add(uom)
+
+    # Open balance on the first day: whatever was already held before the window.
+    # Kept per unit of measure: m2, pieces and rolls are not one number, and adding
+    # them produced a stock of 8.4 million against a real 191k.
+    total = {}
+    held = {}
+    for key, lst in rows.items():
+        opening = None
+        for d, q in lst:
+            if d < start:
+                opening = q          # keep overwriting: we want the last one before start
+            else:
+                break
+        if opening is not None:
+            held[key] = opening
+            total[key[1]] = total.get(key[1], 0.0) + opening
+
+    # Bucket the uploads by day and walk the window once. Iterating every SKU on
+    # every day would be 3716 x 361 rows for a single chart; this is linear in the
+    # number of uploads instead.
+    uploads_per_day = {}
+    for key, lst in rows.items():          # key is (sku_id, unit) - same one held uses
+        for d, q in lst:
+            if d < start:
+                continue
+            if d > end:
+                break
+            uploads_per_day.setdefault(d, []).append((key, q))
+
+    out, day = [], start
+    while day <= end:
+        for key, q in uploads_per_day.get(day, ()):
+            u = key[1]
+            total[u] = total.get(u, 0.0) + q - held.get(key, 0.0)
+            held[key] = q
+        s = per_day.get(day) or {'qty': 0.0, 'rev': 0.0, 'by_unit': {}}
+        out.append(OrderedDict([
+            ('date', day.isoformat()),
+            ('sales_qty', s['qty']),
+            ('sales_qty_by_unit', s['by_unit']),
+            ('sales_revenue', s['rev']),
+            # the chart draws one line per unit; a single "stock" number would be
+            # meaningless as soon as a division mixes m2 with pieces
+            ('stock_by_unit', dict(total)),
+            ('uploads', len(uploads_per_day.get(day, ()))),
+        ]))
+        day += timedelta(days=1)
+    return out, sorted(units)
+
+
+def _monthly_standards(tasks_by_div, division, groups, months):
+    """Safety stock and maximum stock, month by month.
+
+    The optimisation run produces one set of standards for the period it covers,
+    so there is no per-month history to read. Each month therefore repeats the
+    standards of the document that covers it, which is what a stepped line on a
+    monthly axis can honestly show.
+    """
+    from apps.storage_standards.models import AssortmentStandard
+
+    rows = []
+    task = tasks_by_div.get(division)
+    ready = bool(task) and _task_info(task)['standards_ready']
+    # Three separate dicts: `a = b = c = {}` binds all three names to the SAME
+    # object, so the last assignment won and safety stock, reorder point and
+    # maximum all reported the same figure.
+    ss_by_unit, rop_by_unit, max_by_unit = {}, {}, {}
+    if ready:
+        qs = AssortmentStandard.objects.filter(task=task)
+        if groups:
+            qs = qs.filter(sku__product_group__name__in=groups)
+        for r in (qs.values('sku__unit_of_measure')
+                  .annotate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
+                            mx=Sum('max_stock'))):
+            u = r['sku__unit_of_measure'] or '(без ед.)'
+            ss_by_unit[u] = _f(r['ss']) or 0.0
+            rop_by_unit[u] = _f(r['rop']) or 0.0
+            max_by_unit[u] = _f(r['mx']) or 0.0
+
+    days_by_month = {}
+    for m in months:
+        y, mo = int(m[:4]), int(m[5:7])
+        days_by_month[m] = calendar.monthrange(y, mo)[1]
+    return [{
+        'month': m,
+        'days': days_by_month[m],
+        'standards_ready': ready,
+        'safety_stock': ss_by_unit,
+        'reorder_point': rop_by_unit,
+        'max_stock': max_by_unit,
+    } for m in months]
+
+
+def _sku_rows(task, division, groups, start, end, snap, only_groups):
+    """Every SKU of the selection with its standards, stock and sales.
+
+    This is the "down to the article" level: one row per SKU, sortable by any
+    column in the UI, so a group can be opened down to individual items.
+    """
+    from apps.assortment.models import AssortmentResultItem
+    from apps.nomenclature.models import SKU
+    from apps.sales.models import SalesHistory
+    from apps.storage_standards.models import AssortmentStandard
+
+    if not task or not _task_info(task)['standards_ready']:
+        return []
+    std = AssortmentStandard.objects.filter(task=task)
+    if groups:
+        std = std.filter(sku__product_group__name__in=groups)
+    selected = set(AssortmentResultItem.objects.filter(task=task, selected=True)
+                   .values_list('sku_id', flat=True))
+    auto = set(AssortmentResultItem.objects.filter(task=task, auto_selected=True)
+               .values_list('sku_id', flat=True))
+
+    # stock balance carried to the snapshot
+    stock = {}
+    sqs = StockLevelProxy(division, groups, snap)
+    for sku_id, q, uom in sqs:
+        stock[sku_id] = (_f(q) or 0.0, uom)
+
+    # sales of the period per SKU, in natural units
+    sales = {}
+    sq = SalesHistory.objects.filter(date__gte=start, date__lte=end,
+                                     warehouse__division=division)
+    if groups:
+        sq = sq.filter(sku__product_group__name__in=groups)
+    for sku_id, q, rev in sq.values('sku_id').annotate(q=Sum('quantity'), r=Sum('revenue')):
+        sales[sku_id] = (_f(q) or 0.0, _f(rev) or 0.0)
+
+    rows = []
+    for r in std.values('sku_id', 'safety_stock', 'reorder_point', 'max_stock',
+                        'forecast_model', 'abc_div', 'is_new', 'mape'):
+        sku_id = r['sku_id']
+        qty, uom = stock.get(sku_id, (0.0, None))
+        sold, rev = sales.get(sku_id, (0.0, 0.0))
+        ss = _f(r['safety_stock']) or 0.0
+        rows.append(OrderedDict([
+            ('sku_id', sku_id),
+            ('in_matrix', sku_id in selected),
+            ('matrix_edit', (sku_id in selected) != (sku_id in auto)),
+            ('safety_stock', ss),
+            ('reorder_point', _f(r['reorder_point']) or 0.0),
+            ('max_stock', _f(r['max_stock']) or 0.0),
+            ('stock', qty),
+            ('stock_ratio', (qty / ss) if ss > 0 else None),
+            ('sales_qty', sold),
+            ('sales_revenue', rev),
+            ('model', r['forecast_model']),
+            ('abc', r['abc_div'] or '—'),
+            ('is_new', bool(r['is_new'])),
+            ('mape', _f(r['mape'])),
+            ('uom', uom),
+        ]))
+    # names in one query
+    ids = [r['sku_id'] for r in rows]
+    info = {s.pk: (s.exchange_code, s.name, s.product_group_id) for s in SKU.objects.filter(pk__in=ids)}
+    from apps.nomenclature.models import ProductGroup
+    pgs = {p.pk: p.name for p in ProductGroup.objects.all()}
+    for r in rows:
+        code_, name, pgid = info.get(r['sku_id'], (None, None, None))
+        r['exchange_code'] = code_
+        r['name'] = name
+        r['group'] = pgs.get(pgid)
+    rows.sort(key=lambda r: -(r['sales_revenue'] or 0))
+    return rows
+
+
+def StockLevelProxy(division, groups, snap):
+    """Carried stock rows for one division, as (sku_id, qty, unit)."""
+    from apps.stock.models import StockLevel
+    qs = StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
+    if groups:
+        qs = qs.filter(sku__product_group__name__in=groups)
+    latest = {}
+    for sku_id, uom, q in qs.order_by('sku_id', 'date').values_list(
+            'sku_id', 'sku__unit_of_measure', 'stock_quantity'):
+        latest[sku_id] = (q, uom)
+    return [(sku, _f(q) or 0.0, u) for sku, (q, u) in latest.items()]
+
+
+
+@login_required
+@access.division_required
+def division_api(request):
+    """Everything for one division: daily series, standards, clients, SKU list.
+
+    Separate from dashboard_api on purpose. The overview tab compares divisions and
+    must stay cheap; this one goes down to individual articles, so its queries are
+    heavier and only run for the division actually being looked at.
+    """
+    from apps.nomenclature.models import SKU
+    from apps.sales.models import SalesHistory
+
+    first_date, last_date = _data_window()
+    start, end, _ = _resolve_period(request)
+    days = (end - start).days or 1
+    snap = _snapshot_date(request, end)
+
+    division = (request.GET.get('division') or '').strip()
+    groups = _csv(request.GET.get('groups'))
+
+    if not division:
+        names = (SalesHistory.objects.exclude(warehouse__division='')
+                 .values_list('warehouse__division', flat=True).distinct())
+        division = next((v for v in names if v), '')
+
+    task = _pick_task(division, start.isoformat(), end.isoformat())
+    info = _task_info(task)
+
+    series, units = _division_series(start, end, division, groups, snap)
+    months = sorted({row['date'][:7] for row in series})
+
+    # Coverage needs one denominator, so pick the unit that carries the most sales
+    # for this selection. A division that trades m2 and pieces has two different
+    # coverages, and showing one without saying which unit it refers to would
+    # mislead. The primary unit is named in the UI next to the figure.
+    by_unit = SalesHistory.objects.filter(date__gte=start, date__lte=end,
+                                          warehouse__division=division)
+    if groups:
+        by_unit = by_unit.filter(sku__product_group__name__in=groups)
+    unit_sales = {}
+    for u, q in by_unit.values('sku__unit_of_measure').annotate(q=Sum('quantity')).values_list(
+            'sku__unit_of_measure', 'q'):
+        if u:
+            unit_sales[u] = (_f(q) or 0.0)
+    primary_unit = max(unit_sales, key=unit_sales.get) if unit_sales else (units[0] if units else None)
+    monthly_std = _monthly_standards({division: task}, division, groups, months)
+    # name the unit the monthly coverage is measured in
+    for row in monthly_std:
+        row['unit'] = primary_unit
+
+    # turnover and coverage per month: that month's sales against the balance
+    # that was in force on its last day
+    # Monthly figures in the primary unit, so stock and sales refer to the same thing.
+    primary_sales = {}
+    sq = SalesHistory.objects.filter(date__gte=start, date__lte=end,
+                                     warehouse__division=division)
+    if groups:
+        sq = sq.filter(sku__product_group__name__in=groups)
+    if primary_unit:
+        sq = sq.filter(sku__unit_of_measure=primary_unit)
+    for r in sq.values('date').annotate(q=Sum('quantity')):
+        m = r['date'].strftime('%Y-%m')
+        primary_sales[m] = primary_sales.get(m, 0.0) + (_f(r['q']) or 0.0)
+
+    for row in monthly_std:
+        ms = [x for x in series if x['date'][:7] == row['month']]
+        row['sales_qty'] = primary_sales.get(row['month'], 0.0)
+        row['stock_by_unit'] = ms[-1]['stock_by_unit'] if ms else {}
+        row['coverage_days'] = ((ms[-1]['stock_by_unit'].get(row['unit'], 0.0)
+                                 / (row['sales_qty'] / row['days']))
+                                if row['sales_qty'] and ms and row['unit'] else None)
+
+    skus = _sku_rows(task, division, groups, start, end, snap, groups)
+
+    sales = SalesHistory.objects.filter(date__gte=start, date__lte=end,
+                                        warehouse__division=division)
+    if groups:
+        sales = sales.filter(sku__product_group__name__in=groups)
+    clients = _clients_by_channel(sales, 0.05)
+
+    total_qty = sum(primary_sales.values()) if primary_unit else sum(x['sales_qty'] for x in series)
+    total_rev = sum(x['sales_revenue'] for x in series)
+    end_by_unit = series[-1]['stock_by_unit'] if series else {}
+    daily = (total_qty / days) if total_qty else None
+
+    return JsonResponse({
+        'window': {'start': start.isoformat(), 'end': end.isoformat(),
+                   'days': days, 'months': round(days / 30.4)},
+        'stock_date': snap.isoformat() if snap else None,
+        'data_range': {'first': first_date.isoformat(), 'last': last_date.isoformat()},
+        'period_choices': _period_choices(first_date, last_date),
+        'division': division,
+        'divisions_all': sorted({v for v in SalesHistory.objects
+                                 .exclude(warehouse__division='')
+                                 .values_list('warehouse__division', flat=True).distinct() if v}),
+        'groups_all': sorted({v for v in SKU.objects.exclude(product_group__isnull=True)
+                              .values_list('product_group__name', flat=True).distinct() if v}),
+        'groups': groups,
+        'task': info,
+        'series': series,
+        'units': units,
+        'primary_unit': primary_unit,
+        'sales_by_unit': unit_sales,
+        'monthly_standards': monthly_std,
+        'clients': clients,
+        'skus': skus,
+        'sku_total': len(skus),
+        'summary': {
+            'sales_qty': total_qty,
+            'sales_revenue': total_rev,
+            'stock_by_unit': end_by_unit,
+            'daily_qty': daily,
+            'coverage_days': (end_by_unit.get(primary_unit) / daily)
+                             if daily and primary_unit else None,
+            'in_matrix': sum(1 for r in skus if r['in_matrix']),
+            'matrix_edits': sum(1 for r in skus if r['matrix_edit']),
+            'is_new': sum(1 for r in skus if r['is_new']),
+        },
+    })
 
 
 @login_required
