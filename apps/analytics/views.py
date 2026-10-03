@@ -86,6 +86,10 @@ UNDERSTOCK_X = 0.2        # stock below 0.2x the safety stock
 COVERAGE_OK = (30, 90)    # healthy stock coverage in days
 PERIOD_PRESETS = [3, 6, 12, 24]
 
+# How many articles one response carries. The table is a scroller, not a
+# report to print, and the full list is ~4.7k rows / 3 MB.
+SKU_PAGE_SIZE = 400
+
 
 def _data_window():
     """(first, last) date present in the sales data."""
@@ -1509,7 +1513,60 @@ def division_api(request):
                                  / (row['sales_qty'] / row['days']))
                                 if row['sales_qty'] and ms and row['unit'] else None)
 
-    skus = _sku_rows(task, division, groups, start, end, snap, product_q, days)
+    # The UI shows 400 articles at a time and filters client-side, so the whole
+    # list is built but only a slice travels. 3.2 MB per click was most of the
+    # 24-second page load; the counts used by the summary come from the full set.
+    skus_all = _sku_rows(task, division, groups, start, end, snap, product_q, days)
+    summary_skus = skus_all
+
+    # The article filters run here, not in the browser. Filtering a capped page
+    # client-side would quietly hide rows, so the choice is applied to the full set
+    # and only the result is cut down for display.
+    which = (request.GET.get('sku_filter') or 'all').strip()
+    if which == 'matrix':
+        picked = [r for r in skus_all if r['in_matrix']]
+    elif which == 'edited':
+        picked = [r for r in skus_all if r['matrix_edit']]
+    elif which == 'new':
+        picked = [r for r in skus_all if r['is_new']]
+    elif which == 'over':
+        picked = [r for r in skus_all if r['stock_ratio'] is not None and r['stock_ratio'] > OVERSTOCK_X]
+    elif which == 'under':
+        picked = [r for r in skus_all if r['stock_ratio'] is not None and r['stock_ratio'] < 0.2]
+    elif which == 'no_std':
+        picked = [r for r in skus_all if not r['has_standards']]
+    elif which == 'inactive_stock':
+        picked = [r for r in skus_all if not r['is_active'] and (r['stock'] or 0) > 0]
+    elif which == 'active_stock':
+        picked = [r for r in skus_all if r['is_active'] and (r['stock'] or 0) > 0]
+    else:
+        picked = skus_all
+    # Sorting happens here too: with one page of results per response, sorting in
+    # the browser would order only that page and call it the whole list.
+    sort_key = (request.GET.get('sort') or 'sales_revenue').strip()
+    descending = (request.GET.get('dir') or 'desc').strip() == 'desc'
+
+    def _sort_value(r):
+        v = r.get(sort_key)
+        if sort_key in ('exchange_code', 'name', 'group', 'abc'):
+            return (str(v) if v is not None else '')
+        if v is None:
+            return None
+        return v
+
+    # sort() takes a key, not a comparator, so pair each row with a comparable
+    # tuple: (missing_data_flag, value). Rows without data sort last in both
+    # directions, which is what a reader expects.
+    def _key(r):
+        v = _sort_value(r)
+        if v is None:
+            return (1, 0.0 if not descending else 0.0, '')
+        if isinstance(v, str):
+            return (0, 0.0, v)
+        return (0, v, '')
+
+    picked.sort(key=_key, reverse=descending)
+    skus = picked[:SKU_PAGE_SIZE]
 
     sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                          warehouse__division=division)
@@ -1558,7 +1615,10 @@ def division_api(request):
         'monthly_standards': monthly_std,
         'clients': clients,
         'skus': skus,
-        'sku_total': len(skus),
+        'sku_total': len(skus_all),
+        'sku_shown': len(skus),
+        'sku_filter_applied': which,
+        'sku_filtered_total': len(picked),
         'summary': {
             'sales_qty': total_qty,
             'sales_revenue': total_rev,
@@ -1566,11 +1626,11 @@ def division_api(request):
             'daily_qty': daily,
             'coverage_days': (end_by_unit.get(primary_unit) / daily)
                              if daily and primary_unit else None,
-            'in_matrix': sum(1 for r in skus if r['in_matrix']),
-            'matrix_edits': sum(1 for r in skus if r['matrix_edit']),
-            'is_new': sum(1 for r in skus if r['is_new']),
-            'is_active': sum(1 for r in skus if r['is_active']),
-            'no_standards': sum(1 for r in skus if not r['has_standards']),
+            'in_matrix': sum(1 for r in summary_skus if r['in_matrix']),
+            'matrix_edits': sum(1 for r in summary_skus if r['matrix_edit']),
+            'is_new': sum(1 for r in summary_skus if r['is_new']),
+            'is_active': sum(1 for r in summary_skus if r['is_active']),
+            'no_standards': sum(1 for r in summary_skus if not r['has_standards']),
         },
     })
 

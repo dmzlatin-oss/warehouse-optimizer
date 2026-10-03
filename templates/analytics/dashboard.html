@@ -719,6 +719,9 @@ function divQuery(){
   if (D2.years) p.set('years', D2.years.join(','));
   if (D2.series) p.set('series', D2.series);
   if (D2.channels) p.set('channels', D2.channels.join(','));
+  p.set('sku_filter', D2.skuFilter);
+  p.set('sort', skuSort.key);
+  p.set('dir', skuSort.dir < 0 ? 'desc' : 'asc');
   return p.toString();
 }
 
@@ -948,23 +951,11 @@ const SKU_COLS = [
 ];
 let skuSort = { key:'sales_revenue', dir:-1 };
 
-function filterSkus(rows){
-  const f = D2.skuFilter;
-  if (f === 'matrix') return rows.filter(r => r.in_matrix);
-  if (f === 'edited') return rows.filter(r => r.matrix_edit);
-  if (f === 'new')    return rows.filter(r => r.is_new);
-  if (f === 'over')   return rows.filter(r => r.stock_ratio != null && r.stock_ratio > 5);
-  if (f === 'under')  return rows.filter(r => r.stock_ratio != null && r.stock_ratio < 0.2);
-  // A run leaves out SKUs it had no sales history for; they still hold stock and
-  // still take up space, so they can be called up on their own.
-  if (f === 'no_std') return rows.filter(r => !r.has_standards);
-  if (f === 'inactive_stock') return rows.filter(r => !r.is_active && (r.stock || 0) > 0);
-  return rows;
-}
-
 function renderSkuTable(d){
   const el = document.getElementById('sku-table');
-  const rows = filterSkus(d.skus || []);
+  // Filtering and sorting happen on the server: the response carries one
+  // page of the article list, so filtering it here would hide rows.
+  const rows = d.skus || [];
   rows.sort((a,b) => {
     const c = SKU_COLS.find(x => x.key === skuSort.key) || SKU_COLS[0];
     const av = a[c.key], bv = b[c.key];
@@ -981,6 +972,9 @@ function renderSkuTable(d){
   // that it sold brilliantly.
   document.getElementById('sku-note').innerHTML =
     `${fmtInt(rows.length)} из ${fmtInt(d.sku_total)} SKU · объёмы в ${esc(unit || 'натуральных единицах')}`
+    + (d.sku_shown && d.sku_shown < d.sku_total
+        ? ` <span class="text-amber-700">(загружено первых ${fmtInt(d.sku_shown)} — уточните отбор,`
+          + ` чтобы увидеть остальные; всего позиций ${fmtInt(d.sku_total)})</span>` : '')
     + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = продажи за период ÷ остаток на конец.`
@@ -1028,13 +1022,12 @@ function renderSkuTable(d){
     ${rows.slice(0, 400).map(r => `<tr class="border-t hover:bg-gray-50">
       ${SKU_COLS.map(c => cell(r, c)).join('')}
       <td class="px-2.5 py-1 text-left text-gray-400">${esc(r.uom || '')}</td></tr>`).join('')}
-    </tbody></table>${rows.length > 400
-      ? '<div class="px-4 py-2 text-xs text-gray-400">Показаны первые 400 — уточните отбор, чтобы увидеть остальные.</div>' : ''}`;
+    </tbody></table>`;
   el.querySelectorAll('th[data-k]').forEach(th => {
     th.onclick = () => {
       const k = th.dataset.k;
       skuSort = { key:k, dir: skuSort.key === k ? -skuSort.dir : -1 };
-      renderSkuTable(DIV);
+      loadDivision();          // sorted on the server, so the page stays correct
     };
   });
 }
@@ -1077,7 +1070,7 @@ document.getElementById('div-apply-custom').onclick = () => {
 };
 document.getElementById('sku-filter').onchange = e => {
   D2.skuFilter = e.target.value;
-  if (DIV) renderSkuTable(DIV);
+  loadDivision();
 };
 document.querySelectorAll('[data-divall],[data-divnone]').forEach(b => {
   b.onclick = () => {
