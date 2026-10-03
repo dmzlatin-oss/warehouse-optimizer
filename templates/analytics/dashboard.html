@@ -693,16 +693,24 @@ function renderGroupMatrix(d){
   // Safety stock, reorder point and maximum stock, one cell per unit. These come
   // from a single optimisation run, so they exist for the group as a whole and
   // are not repeated on the month rows.
+  // Standards are summed per unit, so a group measured in m2 never gets pieces
+  // added to it. The unit sits in parentheses after each figure.
   const stdCell = s => {
     if (!s) return '<span class="text-gray-300">—</span>';
-    const perUnit = (d) => Object.keys(d || {}).sort()
-      .map(u => `${esc(u)}: ${fmtInt(d[u])}`).join(' · ');
-    const one = (d) => perUnit(d);
-    if (!one(s.ss) && !one(s.rop) && !one(s.mx))
-      return '<span class="text-gray-300">—</span>';
-    return `<span class="whitespace-nowrap block">СЗ ${one(s.ss)}</span>`
-      + `<span class="whitespace-nowrap block text-gray-500">ТЗ ${one(s.rop)}</span>`
-      + `<span class="whitespace-nowrap block text-gray-500">Макс ${one(s.mx)}</span>`;
+    const fig = d => {
+      const keys = Object.keys(d || {});
+      if (!keys.length) return '—';
+      return keys.sort()
+        .map(u => `${fmtInt(d[u])} <span class="text-gray-400 text-[10px]">(${esc(u)})</span>`)
+        .join(' ');
+    };
+    if (!fig(s.ss) || fig(s.ss) === '—') {
+      if (!Object.keys(s.ss || {}).length && !Object.keys(s.mx || {}).length)
+        return '<span class="text-gray-300">—</span>';
+    }
+    return `<span class="whitespace-nowrap block">СЗ ${fig(s.ss)}</span>`
+      + `<span class="whitespace-nowrap block text-gray-500">ТЗ ${fig(s.rop)}</span>`
+      + `<span class="whitespace-nowrap block text-gray-500">Макс ${fig(s.mx)}</span>`;
   };
   const newCell = s => {
     if (!s || !s.n) return '<span class="text-gray-300">—</span>';
@@ -729,8 +737,21 @@ function renderGroupMatrix(d){
     return `<span class="${cls}">${fmtInt(v)} дн</span>`;
   };
   // balance with the snapshot date it came from, so the figure is traceable
-  const stockCell = (q, d) =>
-    `${D(q)}${d ? `<span class="block text-[10px] text-gray-400">${esc(d)}</span>` : ''}`;
+  const stockCell = (q, d, u) =>
+    `${D(q)}${u}${d ? `<span class="block text-[10px] text-gray-400">${esc(d)}</span>` : ''}`;
+
+  // The unit of measure right after the figure, so a number is never read as
+  // something it is not: 513 695 м2 and 10 388 рул share a column. A group that
+  // mixes units (Обои has a few pieces among rolls) cannot take a single suffix,
+  // so it says so instead of picking one.
+  const unitTag = g => {
+    const u = (g.units || []).filter(Boolean);
+    if (u.length === 1) return ` <span class="text-gray-400 text-[10px]">(${esc(u[0])})</span>`;
+    if (u.length > 1)
+      return ` <span class="text-gray-400 text-[10px]" title="в группе есть SKU разных единиц — единая скобка неприменима">(смеш.)</span>`;
+    return '';
+  };
+  const numU = (v, g) => `${D(v)}${unitTag(g)}`;
 
   let html = `<table class="w-full text-xs">
     <thead><tr><th class="px-2.5 py-2 text-left whitespace-nowrap bg-gray-50 sticky top-0 z-10">Группа / месяц</th>
@@ -756,12 +777,12 @@ function renderGroupMatrix(d){
           <span class="font-medium">${esc(g.group)}</span>
           <span class="block text-[10px] text-gray-400 pl-5">${esc((g.units||[]).join(', '))}</span>
         </td>
-        ${td(D(g.sales_qty_total), 'text-right font-medium')}
+        ${td(numU(g.sales_qty_total, g), 'text-right font-medium')}
         ${td(M(g.sales_revenue_total), 'text-right font-medium')}
         ${td(M(g.sales_profit_total), 'text-right')}
         ${td(D(g.active_skus), 'text-right')}
         ${td(abcCell(g.matrix_abc), 'text-right')}
-        ${td(stockCell(g.stock_end, g.stock_end_date), 'text-right')}
+        ${td(stockCell(g.stock_end, g.stock_end_date, unitTag(g)), 'text-right')}
         ${td(newCell(g.safety_stock), 'text-right')}
         ${td(stdCell(g.safety_stock), 'text-right')}
         ${td(covCell(g.coverage_days), 'text-right')}
@@ -780,12 +801,12 @@ function renderGroupMatrix(d){
         const label = (names[parseInt(mon, 10) - 1] || mon) + ' ' + year;
         html += `<tr class="border-t border-gray-100 hover:bg-blue-50 bg-blue-50/40">
           <td class="pl-12 pr-2.5 py-1 text-gray-600">${esc(label)}</td>
-          ${td(D(m.sales_qty), 'text-right')}
+          ${td(numU(m.sales_qty, g), 'text-right')}
           ${td(M(m.sales_revenue), 'text-right')}
           ${td(M(m.sales_profit), 'text-right')}
           ${td('<span class="text-gray-300">—</span>', 'text-right')}
           ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
-          ${td(stockCell(m.stock_qty, m.stock_date) + partial, 'text-right')}
+          ${td(stockCell(m.stock_qty, m.stock_date, unitTag(g)) + partial, 'text-right')}
           ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
           ${td('<span class="text-gray-300" title="нормативы считаются один раз на период">—</span>', 'text-right')}
           ${td(covCell(m.coverage_days), 'text-right')}
