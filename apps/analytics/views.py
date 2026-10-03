@@ -352,7 +352,8 @@ def dashboard_api(request):
     stock_range = (StockLevel.objects.filter(date__gte=start, date__lte=end)
                    .filter(warehouse__division__in=divisions)
                    .filter(sku__product_group__name__in=groups))
-    group_months = _group_month_block(sales, stock_range, cards, groups, days, end, snap, only_groups)
+    group_months = _group_month_block(sales, stock_range, cards, tasks_by_div, groups,
+                                      days, end, snap, only_groups)
 
     # --- deterministic rules ----------------------------------------------
     alerts = _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups)
@@ -429,7 +430,8 @@ def dashboard_api(request):
 # --------------------------------------------------------------------------
 # Product group breakdown: divisions -> groups -> months
 # --------------------------------------------------------------------------
-def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups):
+def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, snap,
+                       only_groups):
     """Per division, per product group, per month.
 
     Three levels, because that is how the question is actually asked:
@@ -451,7 +453,9 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
     """
     from datetime import date as _date
 
+    from apps.assortment.models import AssortmentResultItem
     from apps.nomenclature.models import SKU
+    from apps.storage_standards.models import AssortmentStandard
 
     divs = [c['division'] for c in cards]
     if not divs or not groups:
@@ -460,6 +464,30 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
     # ---- active assortment: current nomenclature state, one figure ---------
     active_by_group = {g: SKU.objects.filter(product_group__name=g, is_active=True).count()
                        for g in groups}
+
+    # ---- ABC split of the matrix, per group ---------------------------------
+    # Only meaningful on the group row: the matrix is the outcome of one
+    # optimisation run, and there is no per-month record of which SKUs it held,
+    # so month rows carry no ABC figures.
+    matrix_abc = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        sel_ids = AssortmentResultItem.objects.filter(task=task, selected=True)
+        if only_groups:
+            sel_ids = sel_ids.filter(sku__product_group__name__in=only_groups)
+        sel_ids = sel_ids.values('sku_id')
+        for r in (AssortmentStandard.objects.filter(task=task, sku_id__in=sel_ids)
+                  .values('sku__product_group__name', 'abc_div')
+                  .annotate(n=Count('id'))):
+            g = r['sku__product_group__name']
+            if not g:
+                continue
+            b = matrix_abc.setdefault(g, {}).setdefault(div, {'A': 0, 'B': 0, 'C': 0, 'none': 0})
+            key = (r['abc_div'] or '').strip().upper() or 'none'
+            if key in b:
+                b[key] += r['n']
 
     # ---- monthly sales -----------------------------------------------------
     monthly_sales = {}
@@ -587,6 +615,7 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
                                .exclude(sku__unit_of_measure='')
                                .values_list('sku__unit_of_measure', flat=True).distinct())),
                 ('active_skus', active_by_group.get(g)),
+                ('matrix_abc', matrix_abc.get(g, {}).get(div)),
                 ('sales_qty_total', tot_qty),
                 ('sales_revenue_total', tot_rev),
                 ('sales_profit_total', tot_prof),

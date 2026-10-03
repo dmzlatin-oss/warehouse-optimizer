@@ -174,10 +174,14 @@
         <b>Продажи, выручка, прибыль</b> — итог за весь выбранный период; на строке месяца — итог этого месяца.<br>
         <b>Активный ассортимент</b> — SKU группы со статусом «активен» в номенклатурном справочнике
         на сегодня. Помесячной истории нет, поэтому на строках месяцев пусто.<br>
-        <b>Покрытие</b> = запас ÷ средние продажи в день за весь период. На всех уровнях один и тот же
-        знаменатель: сколько дней обычных продаж покрывает данный остаток. Благодаря этому сумма
-        месяцев не обязана совпадать со строкой группы — она и не должна: остаток берётся на конец месяца,
-        а не на конец периода.<br>
+        <b>Покрытие</b> = запас на конец строки ÷ средние продажи в день за весь период.
+        Знаменатель один и тот же на всех уровнях — это период, а не месяц. Пример для группы
+        с продажами 513 695 шт за 360 дней: 513 695 ÷ 360 = 1 427 в день; при остатке 69 866
+        покрытие составит 69 866 ÷ 1 427 = 49 дней. Поэтому у строки месяца покрытие отличается
+        от её же строки за месяц с другими продажами, а запас на конец последнего месяца
+        совпадает с запасом на конец периода.<br>
+        <b>Матрица A / B / C</b> — число SKU группы в матрице по классам ABC, с учётом ручных
+        правок. Только по группе за период: помесячной истории матрицы не существует.<br>
         <b>⚠</b> у даты остатка — день выгрузки заметно полнее обычного: скачок может отражать полноту выгрузки, а не сам склад.
     </div>
 </div>
@@ -672,9 +676,19 @@ function renderGroupMatrix(d){
     { label: 'Выручка',            cls: 'text-right' },
     { label: 'Прибыль',            cls: 'text-right' },
     { label: 'Активный ассортимент', cls: 'text-right' },
+    { label: 'Матрица: A / B / C', cls: 'text-right' },
     { label: 'Запас',              cls: 'text-right' },
     { label: 'Покрытие',           cls: 'text-right' },
   ];
+  // A / B / C counts of the SKUs that are in the matrix, for the group as a whole
+  const abcCell = v => {
+    if (!v) return '<span class="text-gray-300">—</span>';
+    const n = v.A || 0, b = v.B || 0, c = v.C || 0;
+    const tot = n + b + c + (v.none || 0);
+    if (!tot) return '<span class="text-gray-300">—</span>';
+    return `<span class="whitespace-nowrap">${fmtInt(n)} / ${fmtInt(b)} / ${fmtInt(c)}</span>`
+      + `<span class="block text-[10px] text-gray-400">из ${fmtInt(tot)} в матрице</span>`;
+  };
 
   const th = (c) => `<th class="px-2.5 py-2 ${c.cls} whitespace-nowrap bg-gray-50 sticky top-0 z-10">${c.label}</th>`;
   const td = (v, cls='') => `<td class="px-2.5 py-1.5 ${cls}">${v}</td>`;
@@ -717,6 +731,7 @@ function renderGroupMatrix(d){
         ${td(M(g.sales_revenue_total), 'text-right font-medium')}
         ${td(M(g.sales_profit_total), 'text-right')}
         ${td(D(g.active_skus), 'text-right')}
+        ${td(abcCell(g.matrix_abc), 'text-right')}
         ${td(stockCell(g.stock_end, g.stock_end_date), 'text-right')}
         ${td(covCell(g.coverage_days), 'text-right')}
       </tr>`;
@@ -737,6 +752,7 @@ function renderGroupMatrix(d){
           ${td(D(m.sales_qty), 'text-right')}
           ${td(M(m.sales_revenue), 'text-right')}
           ${td(M(m.sales_profit), 'text-right')}
+          ${td('<span class="text-gray-300">—</span>', 'text-right')}
           ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
           ${td(stockCell(m.stock_qty, m.stock_date) + partial, 'text-right')}
           ${td(covCell(m.coverage_days), 'text-right')}
