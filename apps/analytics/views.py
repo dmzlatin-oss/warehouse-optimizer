@@ -528,7 +528,8 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
         month_typical[m] = s[len(s) // 2] or 1
 
     # ---- assemble ----------------------------------------------------------
-    months_all = sorted({m for b in monthly_sales.values() for m in b})
+    # newest first, the way a stock report is normally read
+    months_all = sorted({m for b in monthly_sales.values() for m in b}, reverse=True)
     out = []
     for div in divs:
         grows = []
@@ -545,7 +546,6 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
                 qty = s['qty'] if s else None
                 rev = s['rev'] if s else None
                 stk = k['qty'] if k else None
-                daily = (qty / mdays) if qty else None
                 months.append(OrderedDict([
                     ('month', m),
                     ('sales_qty', qty),
@@ -556,9 +556,11 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
                     ('stock_partial', bool(k) and month_typical.get(m, 0)
                      and by_date.get(_date.fromisoformat(k['date']), 0) > month_typical[m] * 2.5),
                     ('days', mdays),
-                    ('daily_qty', daily),
-                    # sales but no stock snapshot that month -> no coverage
-                    ('coverage_days', (stk / daily) if (daily and stk is not None) else None),
+                    # Daily rate of THIS month, kept for reference. Coverage below
+                    # does not use it - see avg_daily_period.
+                    ('daily_qty', (qty / mdays) if qty else None),
+                    # No stock snapshot that month -> no coverage
+                    ('coverage_days', None),
                 ]))
             # period totals / averages for the group row
             tot_qty = sum(x['qty'] or 0.0 for x in sm.values())
@@ -567,7 +569,18 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
             n_months = len([x for x in sm.values()])
             last_m = max(km) if km else None
             end_stock = km[last_m]['qty'] if last_m else None
-            daily_avg = (tot_qty / days) if tot_qty else None
+            # Coverage is always measured against one rate: sales over the whole
+            # period divided by the days in it. Using each month's own sales would
+            # make a seasonal month look like a stock crisis (December sells a
+            # third of a normal month) and the month rows would not add up to the
+            # group row. One denominator, so every row means the same thing:
+            # "how many days of normal trading does this balance cover".
+            avg_daily_period = (tot_qty / days) if tot_qty else None
+            for mrow in months:
+                mrow['coverage_days'] = (
+                    mrow['stock_qty'] / avg_daily_period
+                    if (avg_daily_period and mrow['stock_qty'] is not None) else None)
+
             grows.append(OrderedDict([
                 ('group', g),
                 ('units', list(sales.filter(warehouse__division=div, sku__product_group__name=g)
@@ -575,16 +588,16 @@ def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups
                                .values_list('sku__unit_of_measure', flat=True).distinct())),
                 ('active_skus', active_by_group.get(g)),
                 ('sales_qty_total', tot_qty),
-                ('sales_qty_avg_month', (tot_qty / n_months) if n_months else None),
                 ('sales_revenue_total', tot_rev),
-                ('sales_revenue_avg_month', (tot_rev / n_months) if n_months else None),
                 ('sales_profit_total', tot_prof),
-                ('sales_profit_avg_month', (tot_prof / n_months) if n_months else None),
+                ('sales_qty_avg_month', (tot_qty / n_months) if n_months else None),
+                ('sales_revenue_avg_month', (tot_rev / n_months) if n_months else None),
                 ('months_with_sales', n_months),
                 ('stock_end', end_stock),
                 ('stock_end_date', km[last_m]['date'] if last_m else None),
-                ('daily_qty_avg', daily_avg),
-                ('coverage_days', (end_stock / daily_avg) if daily_avg and end_stock is not None else None),
+                ('avg_daily_period', avg_daily_period),
+                ('coverage_days', (end_stock / avg_daily_period)
+                 if (avg_daily_period and end_stock is not None) else None),
                 ('months', months),
             ]))
         grows.sort(key=lambda r: -(r['sales_qty_total'] or 0))

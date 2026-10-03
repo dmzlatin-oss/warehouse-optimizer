@@ -168,15 +168,16 @@
         <div class="text-xs text-gray-400">клик по группе раскрывает месяцы</div>
     </div>
 
-    <div class="px-2" id="gm-root"></div>
+    <div class="px-2 overflow-x-auto" id="gm-root"></div>
 
     <div class="px-4 py-2 border-t text-xs text-gray-400">
-        <b>Активный ассортимент</b> — число SKU группы со статусом «активен» в номенклатурном
-        справочнике на сегодня. Это один текущий показатель, помесячной истории нет, поэтому на строках месяцев он пуст.<br>
-        <b>Среднее за месяц</b> — продажи и выручка за весь период, делённые на число месяцев с продажами.<br>
-        <b>Покрытие</b> = запас ÷ средние продажи в день. На строке группы это
-        запас на конец периода ÷ (продажи за период ÷ число дней), на строке месяца —
-        запас на конец этого месяца ÷ (продажи месяца ÷ число дней месяца).<br>
+        <b>Продажи, выручка, прибыль</b> — итог за весь выбранный период; на строке месяца — итог этого месяца.<br>
+        <b>Активный ассортимент</b> — SKU группы со статусом «активен» в номенклатурном справочнике
+        на сегодня. Помесячной истории нет, поэтому на строках месяцев пусто.<br>
+        <b>Покрытие</b> = запас ÷ средние продажи в день за весь период. На всех уровнях один и тот же
+        знаменатель: сколько дней обычных продаж покрывает данный остаток. Благодаря этому сумма
+        месяцев не обязана совпадать со строкой группы — она и не должна: остаток берётся на конец месяца,
+        а не на конец периода.<br>
         <b>⚠</b> у даты остатка — день выгрузки заметно полнее обычного: скачок может отражать полноту выгрузки, а не сам склад.
     </div>
 </div>
@@ -663,80 +664,88 @@ function renderGroupMatrix(d){
   const data = d.group_months || [];
   if (!data.length) { root.innerHTML = '<div class="py-6 text-xs text-gray-400">Нет данных</div>'; return; }
 
-  const th = (t, cls='') => `<th class="px-2.5 py-2 ${cls} whitespace-nowrap bg-gray-50 sticky top-0 z-10">${t}</th>`;
+  // One table, one header, three indent levels. Nesting a second table inside a
+  // cell was what made the figures slide sideways: each nested table re-derived
+  // its own column widths, so a month's revenue landed under the wrong heading.
+  const cols = [
+    { label: 'Продажи',            cls: 'text-right' },
+    { label: 'Выручка',            cls: 'text-right' },
+    { label: 'Прибыль',            cls: 'text-right' },
+    { label: 'Активный ассортимент', cls: 'text-right' },
+    { label: 'Запас',              cls: 'text-right' },
+    { label: 'Покрытие',           cls: 'text-right' },
+  ];
+
+  const th = (c) => `<th class="px-2.5 py-2 ${c.cls} whitespace-nowrap bg-gray-50 sticky top-0 z-10">${c.label}</th>`;
   const td = (v, cls='') => `<td class="px-2.5 py-1.5 ${cls}">${v}</td>`;
-  const D = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtInt(v);
-  const M = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtMoney(v);
-  const P = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtPct(v, 0);
-  const covCell = (v) => {
+  const D = v => (v === null || v === undefined) ? '<span class="text-gray-300">—</span>' : fmtInt(v);
+  const M = v => (v === null || v === undefined) ? '<span class="text-gray-300">—</span>' : fmtMoney(v);
+  const covCell = v => {
     if (v === null || v === undefined) return '<span class="text-gray-300">—</span>';
     const cls = v > 90 ? ' text-red-600 font-semibold' : v < 30 ? ' text-amber-600' : '';
     return `<span class="${cls}">${fmtInt(v)} дн</span>`;
   };
-  // stock date differs per month; show it small under the figure
-  const stockCell = (q, d) => `${D(q)}${d ? `<span class="block text-[10px] text-gray-400">${esc(d)}</span>` : ''}`;
+  // balance with the snapshot date it came from, so the figure is traceable
+  const stockCell = (q, d) =>
+    `${D(q)}${d ? `<span class="block text-[10px] text-gray-400">${esc(d)}</span>` : ''}`;
 
-  let html = '';
+  let html = `<table class="w-full text-xs">
+    <thead><tr><th class="px-2.5 py-2 text-left whitespace-nowrap bg-gray-50 sticky top-0 z-10">Группа / месяц</th>
+    ${cols.map(th).join('')}</tr></thead><tbody>`;
 
   data.forEach(div => {
-    html += `<div class="border-b last:border-b-0 py-1">
-      <div class="flex items-center gap-2 px-2 py-1.5 bg-gray-50 rounded">
-        <i class="fas fa-building text-gray-400 text-xs"></i>
-        <span class="font-semibold text-sm">${esc(div.division)}</span>
-        <span class="text-xs text-gray-400">активных SKU в группах: ${fmtInt(div.active_skus_total)}</span>
-      </div>
-      <div class="overflow-x-auto"><table class="w-full text-xs">
-        <thead><tr>
-          ${th('Группа','text-left')}${th('Активный ассортимент','text-right')}
-          ${th('Продажи/мес','text-right')}${th('Выручка/мес','text-right')}
-          ${th('Запас на конец','text-right')}${th('Покрытие','text-right')}
-          ${th('Продажи всего','text-right')}
-        </tr></thead><tbody>`;
+    // Division: its own full-width row, same columns so nothing shifts
+    html += `<tr class="bg-gray-100">
+      <td class="px-2.5 py-2 font-semibold text-sm">${esc(div.division)}</td>
+      ${cols.map(c => `<td class="px-2.5 py-2 ${c.cls}"></td>`).join('')}
+    </tr>`;
 
     div.groups.forEach(g => {
       const key = div.division + '||' + g.group;
       const open = openGroups.has(key);
-      html += `<tr class="border-t hover:bg-gray-50 cursor-pointer" data-gkey="${esc(key)}">
-        ${td(`<span class="inline-block w-3 text-gray-400">${open ? '▾' : '▸'}</span>
-               <span class="font-medium">${esc(g.group)}</span>
-               <span class="block text-[10px] text-gray-400">${esc((g.units||[]).join(', '))}</span>`,'text-left')}
-        ${td(D(g.active_skus),'text-right')}
-        ${td(D(g.sales_qty_avg_month),'text-right')}
-        ${td(M(g.sales_revenue_avg_month),'text-right')}
-        ${td(stockCell(g.stock_end, g.stock_end_date),'text-right')}
-        ${td(covCell(g.coverage_days),'text-right')}
-        ${td(`<span class="text-gray-500">${fmtInt(g.sales_qty_total)}</span>`,'text-right')}
+      const toggle = open
+        ? '<i class="fas fa-caret-down text-gray-500"></i>'
+        : '<i class="fas fa-caret-right text-gray-400"></i>';
+      html += `<tr data-gkey="${esc(key)}"
+          class="border-t border-gray-100 hover:bg-blue-50 cursor-pointer">
+        <td class="pl-6 pr-2.5 py-1.5">
+          <span class="inline-block w-4">${toggle}</span>
+          <span class="font-medium">${esc(g.group)}</span>
+          <span class="block text-[10px] text-gray-400 pl-5">${esc((g.units||[]).join(', '))}</span>
+        </td>
+        ${td(D(g.sales_qty_total), 'text-right font-medium')}
+        ${td(M(g.sales_revenue_total), 'text-right font-medium')}
+        ${td(M(g.sales_profit_total), 'text-right')}
+        ${td(D(g.active_skus), 'text-right')}
+        ${td(stockCell(g.stock_end, g.stock_end_date), 'text-right')}
+        ${td(covCell(g.coverage_days), 'text-right')}
       </tr>`;
 
-      if (open) {
-        html += `<tr class="bg-gray-50/60"><td colspan="7" class="px-0 py-0">
-          <table class="w-full text-xs">
-            <thead><tr>
-              ${th('Месяц','text-left')}${th('Продажи','text-right')}${th('Выручка','text-right')}
-              ${th('Прибыль','text-right')}${th('Запас на конец месяца','text-right')}${th('Покрытие','text-right')}
-              ${th('Активный ассортимент','text-right')}
-            </tr></thead><tbody>`;
-        g.months.forEach(m => {
-          const flag = m.stock_partial
-            ? ' <i class="fas fa-exclamation-triangle text-amber-500 text-[10px]"'
-              + ' title="выгрузка остатков за этот день заметно полнее обычного — скачок запаса может отражать полноту выгрузки, а не сам склад"></i>' : '';
-          html += `<tr class="border-t">
-            ${td(`<span class="pl-4">${esc(m.month)}</span>`,'text-left')}
-            ${td(D(m.sales_qty),'text-right')}
-            ${td(M(m.sales_revenue),'text-right')}
-            ${td(M(m.sales_profit),'text-right')}
-            ${td(stockCell(m.stock_qty, m.stock_date) + flag,'text-right')}
-            ${td(covCell(m.coverage_days),'text-right')}
-            ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>','text-right')}
-          </tr>`;
-        });
-        html += `</tbody></table></td></tr>`;
-      }
+      if (!open) return;
+      // Month rows: same columns, deeper indent. No separate table, so every
+      // figure sits under its own heading.
+      g.months.forEach(m => {
+        const partial = m.stock_partial
+          ? ' <i class="fas fa-exclamation-triangle text-amber-500 text-[10px]"'
+            + ' title="выгрузка остатков за этот день заметно полнее обычного — скачок может отражать полноту выгрузки, а не сам склад"></i>'
+          : '';
+        const year = m.month.slice(0, 4), mon = m.month.slice(5);
+        const names = ['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
+        const label = (names[parseInt(mon, 10) - 1] || mon) + ' ' + year;
+        html += `<tr class="border-t border-gray-100 hover:bg-blue-50 bg-blue-50/40">
+          <td class="pl-12 pr-2.5 py-1 text-gray-600">${esc(label)}</td>
+          ${td(D(m.sales_qty), 'text-right')}
+          ${td(M(m.sales_revenue), 'text-right')}
+          ${td(M(m.sales_profit), 'text-right')}
+          ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
+          ${td(stockCell(m.stock_qty, m.stock_date) + partial, 'text-right')}
+          ${td(covCell(m.coverage_days), 'text-right')}
+        </tr>`;
+      });
     });
-
-    html += `</tbody></table></div></div>`;
   });
 
+  html += '</tbody></table>';
   root.innerHTML = html;
 
   root.querySelectorAll('tr[data-gkey]').forEach(tr => {
@@ -748,8 +757,8 @@ function renderGroupMatrix(d){
   });
 
   document.getElementById('gm-note').innerHTML =
-    'Продажи и выручка — среднее за месяц выбранного периода. Запас — на конец периода. '
-    + 'Нажмите на группу, чтобы увидеть месяцы.';
+    'Продажи, выручка и прибыль — итог за выбранный период. Запас — на конец периода. '
+    + 'Покрытие считается от средних продаж в день за весь период. Нажмите на группу, чтобы увидеть месяцы.';
 }
 
 // ------------------------------------------------------------------ drill
