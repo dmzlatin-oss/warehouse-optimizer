@@ -8,24 +8,28 @@
         <h1 class="text-2xl font-bold">Дашборд</h1>
         <p class="text-xs text-gray-500 mt-1" id="dash-period">Загрузка…</p>
     </div>
-    <div class="flex items-center gap-2 text-xs">
-        <button id="btn-filters" class="px-2 py-1 border rounded bg-white hover:bg-gray-50">
-            <i class="fas fa-filter mr-1"></i>Фильтры <span id="filter-badge" class="hidden ml-1 px-1.5 rounded bg-blue-100 text-blue-800"></span>
-        </button>
-        <button id="btn-reset" class="px-2 py-1 border rounded bg-white hover:bg-gray-50" title="Сбросить всё">
-            <i class="fas fa-times"></i>
-        </button>
+</div>
+
+<!-- ======== ЗАКРЕПЛЁННАЯ ШАПКА: вкладки + отборы всегда сверху ======== -->
+<div id="sticky-bar" class="sticky top-0 z-30 bg-gray-100 pt-2 pb-2 -mx-2 px-2 shadow-sm">
+    <div class="flex items-center justify-between gap-3 mb-2">
+        <div class="flex gap-1">
+            <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
+            <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+            <span id="filter-badge" class="hidden px-1.5 rounded bg-blue-100 text-blue-800"></span>
+            <button id="btn-reset" class="px-2 py-1 border rounded bg-white hover:bg-gray-50" title="Сбросить все отборы">
+                <i class="fas fa-times"></i> Сбросить
+            </button>
+        </div>
     </div>
+    <!-- панель отборов переезжает сюда при отрисовке -->
+    <div id="filter-slot"></div>
 </div>
 
-<!-- ============================== ВКЛАДКИ ============================== -->
-<div class="flex gap-1 mb-3">
-    <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
-    <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
-</div>
-
-<!-- ============================== ФИЛЬТРЫ =============================== -->
-<div id="filters" class="hidden bg-white rounded-lg shadow p-4 mb-4">
+<div id="tabpane-all">
+<div id="filters" class="bg-white rounded-lg shadow p-4 mb-4">
     <div id="filters-all" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div>
             <label class="block text-xs font-medium text-gray-600 mb-2">Период</label>
@@ -95,8 +99,6 @@
     </div>
 </div>
 
-<div id="tabpane-all">
-
 <!-- ======================= ПРЕДУПРЕЖДЕНИЯ (ПРАВИЛА) ===================== -->
 <div id="alerts-box" class="bg-white rounded-lg shadow mb-4" style="display:none">
     <div class="px-4 py-2.5 border-b flex items-center justify-between">
@@ -153,8 +155,8 @@
 <!-- ======================= ПОДРАЗДЕЛЕНИЕ ПОДРОБНО ======================== -->
 <div id="tabpane-div" class="hidden">
 
-    <!-- свои отборы: период, подразделение, номенклатурная группа -->
-    <div class="bg-white rounded-lg shadow p-4 mb-4">
+    <!-- отборы этой вкладки; при отрисовке переезжают в закреплённую шапку -->
+    <div id="div-filters" class="bg-white rounded-lg shadow p-4 mb-4">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div>
                 <label class="block text-xs font-medium text-gray-600 mb-2">Период</label>
@@ -200,6 +202,17 @@
                 <input type="text" id="div-series-input" placeholder="начните вводить название…"
                        class="w-full border rounded px-2 py-1 text-xs">
             </div>
+        </div>
+        <div class="mt-3 pt-3 border-t">
+            <label class="block text-xs font-medium text-gray-600 mb-1.5">
+                Каналы сбыта <span id="div-ch-count" class="text-gray-400"></span>
+            </label>
+            <select id="div-chan-select" multiple size="3"
+                    class="w-full border rounded px-2 py-1 text-xs"></select>
+            <p class="text-[10px] text-gray-400 mt-1">
+                Без отбора — все каналы. Два написания одного канала («Дистриб. и Розница» и
+                «Дистр и розница.») считаются вместе: это один канал, записанный по-разному.
+            </p>
         </div>
     </div>
 
@@ -627,7 +640,7 @@ function renderGroupMatrix(d){
 
 // ===================== TAB 2: ONE DIVISION IN DETAIL ======================
 const D2 = { period:'12', from:null, to:null, division:'', groups:null, skuFilter:'all',
-              collections:null, years:null, series:'' };
+              collections:null, years:null, series:'', channels:null };
 let DIV = null, dailyChart = null, stdChart = null;
 
 function renderDivPeriods(d){
@@ -674,6 +687,16 @@ function renderDivPeriods(d){
   }
   gl.querySelectorAll('input').forEach(i => { i.checked = !D2.groups || D2.groups.includes(i.value); });
   fillProductFilters(d, ['div-coll-select','div-year-select','div-series-input','div-coll-count'], D2);
+  const ch = document.getElementById('div-chan-select');
+  if (!ch.dataset.ready) {
+    ch.dataset.ready = '1';
+    (d.channels_all || []).forEach(x => ch.add(new Option(x, x)));
+  }
+  const chSel = new Set(D2.channels || []);
+  [...ch.options].forEach(o => { o.selected = chSel.has(o.value); });
+  document.getElementById('div-ch-count').textContent =
+    (D2.channels ? D2.channels.length : (d.channels_all || []).length)
+    + ' из ' + (d.channels_all || []).length;
   document.getElementById('div-grp-count').textContent =
     `${(D2.groups || d.groups_all).length} из ${d.groups_all.length}`;
 }
@@ -695,6 +718,7 @@ function divQuery(){
   if (D2.collections) p.set('collections', D2.collections.join(','));
   if (D2.years) p.set('years', D2.years.join(','));
   if (D2.series) p.set('series', D2.series);
+  if (D2.channels) p.set('channels', D2.channels.join(','));
   return p.toString();
 }
 
@@ -711,8 +735,14 @@ function renderDivSummary(d){
     card('Выручка', fmtMoney(s.sales_revenue) + ' ₽', 'за период'),
     card('Остаток на конец', fmtInt(s.stock_by_unit[u]) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : '—'),
          `остатки на ${d.stock_date || '—'}`),
-    card('Покрытие', s.coverage_days == null ? '—' : fmtInt(s.coverage_days) + ' дн',
-         u ? `запас ÷ ${fmtInt(Math.round(s.daily_qty || 0))} ${esc(u)} в день` : ''),
+    // Stock is a balance with no channel attached, so dividing the whole balance
+    // by one channel's sales would invent coverage - 420 days for DIY. The figure
+    // is withheld when a channel filter is on, and the reason is shown instead.
+    card(d.channel_filter_affects_coverage ? 'Покрытие (не считается)' : 'Покрытие',
+         (s.coverage_days == null || d.channel_filter_affects_coverage) ? '—' : fmtInt(s.coverage_days) + ' дн',
+         d.channel_filter_affects_coverage
+           ? 'запас не относится к каналу — с фильтром по каналу покрытие бессмысленно'
+           : (u ? `запас ÷ ${fmtInt(Math.round(s.daily_qty || 0))} ${esc(u)} в день` : '')),
     card('В матрице', fmtInt(s.in_matrix) + ` <span class="text-xs text-gray-400">из ${fmtInt(d.sku_total)}</span>`,
          s.matrix_edits ? `правок: ${s.matrix_edits} · новинок: ${s.is_new}` : `новинок: ${s.is_new}`),
   ].join('');
@@ -745,12 +775,18 @@ function renderDailyChart(d){
     return out;
   };
 
-  // Turnover is a ratio, not a quantity: it is written above each month instead of
-  // adding a fourth axis to an already busy chart.
+  // Turnover is a ratio, not a quantity: written above each month rather than as
+  // a fourth line. Same formula the rest of the project uses:
+  //
+  //     оборот = дней в периоде / покрытие в днях
+  //
+  // The earlier figure (monthly sales ÷ stock) was NOT turnover - it was how many
+  // months of sales the balance represents, so a "0.32x" meant "half a month of
+  // cover", which is a coverage reading wearing the wrong label.
   const turnoverByMonth = {};
   months.forEach(m => {
-    const u = (m.stock_by_unit || {})[unit];
-    turnoverByMonth[m.month] = (m.sales_qty && u > 0) ? m.sales_qty / u : null;
+    turnoverByMonth[m.month] = (m.coverage_days && m.coverage_days > 0)
+      ? m.days / m.coverage_days : null;
   });
 
   // Vertical dashed line on the first day of each month.
@@ -919,6 +955,10 @@ function filterSkus(rows){
   if (f === 'new')    return rows.filter(r => r.is_new);
   if (f === 'over')   return rows.filter(r => r.stock_ratio != null && r.stock_ratio > 5);
   if (f === 'under')  return rows.filter(r => r.stock_ratio != null && r.stock_ratio < 0.2);
+  // A run leaves out SKUs it had no sales history for; they still hold stock and
+  // still take up space, so they can be called up on their own.
+  if (f === 'no_std') return rows.filter(r => !r.has_standards);
+  if (f === 'inactive_stock') return rows.filter(r => !r.is_active && (r.stock || 0) > 0);
   return rows;
 }
 
@@ -945,7 +985,11 @@ function renderSkuTable(d){
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = продажи за период ÷ остаток на конец.`
     + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
-    + `<br><b>Остаток ÷ СЗ</b> — во сколько раз остаток больше страхового запаса.`;
+    + `<br><b>Остаток ÷ СЗ</b> — во сколько раз остаток больше страхового запаса.`
+    + `<br><b>Активный</b> — статус в номенклатурном справочнике. Расчёт охватывает и неактивные`
+    + ` позиции: ${fmtInt((d.skus||[]).filter(r=>!r.is_active).length)} из ${fmtInt(d.sku_total)}`
+    + ` неактивны, часть из них всё ещё лежит на складе.`
+    + `<br><b>Без нормативов</b> — позиции, которым расчёт не присвоил норматив (обычно нет истории продаж).`;
   const cell = (r, c) => {
     let v;
     if (c.key === 'in_matrix')      v = r.in_matrix ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
@@ -967,8 +1011,10 @@ function renderSkuTable(d){
     else if (c.key === 'mape')        v = r.mape == null ? '—' : fmtPct(r.mape/100, 0);
     else if (c.key === 'sales_revenue') v = fmtMoney(r.sales_revenue);
     else if (c.key === 'name')        v = esc(r.name || '—');
-    else if (c.key === 'sales_qty' || c.key === 'stock' || c.key === 'safety_stock'
-          || c.key === 'reorder_point' || c.key === 'max_stock') v = fmtInt(r[c.key]);
+    else if (c.key === 'sales_qty' || c.key === 'stock') v = fmtInt(r[c.key]);
+    else if (c.key === 'safety_stock' || c.key === 'reorder_point' || c.key === 'max_stock')
+      // no standards for this article - say so instead of showing zero
+      v = r[c.key] == null ? '<span class="text-gray-300">нет данных</span>' : fmtInt(r[c.key]);
     else v = esc(r[c.key] == null ? '—' : r[c.key]);
     const al = c.type === 't' ? 'text-left' : 'text-right';
     return `<td class="px-2.5 py-1 ${al}">${v}</td>`;
@@ -1010,6 +1056,12 @@ function showTab(which){
   const all = which === 'all';
   document.getElementById('tabpane-all').classList.toggle('hidden', !all);
   document.getElementById('tabpane-div').classList.toggle('hidden', all);
+  // The filters live in the sticky bar, so the settings stay reachable no matter
+  // how far down the page is scrolled - without jumping back to the top.
+  const slot = document.getElementById('filter-slot');
+  const panel = document.getElementById(all ? 'filters' : 'div-filters');
+  if (slot && panel && panel.parentElement !== slot) slot.replaceChildren(panel);
+  panel && panel.classList.remove('mb-4');
   const ta = document.getElementById('tab-all'), td = document.getElementById('tab-div');
   ta.className = 'px-4 py-2 rounded text-sm font-medium ' + (all ? 'bg-gray-800 text-white' : 'bg-white shadow');
   td.className = 'px-4 py-2 rounded text-sm font-medium ' + (!all ? 'bg-gray-800 text-white' : 'bg-white shadow');
@@ -1109,8 +1161,6 @@ async function load(){
 }
 
 // --------------------------------------------------------------- controls
-document.getElementById('btn-filters').onclick = () =>
-  document.getElementById('filters').classList.toggle('hidden');
 document.getElementById('btn-reset').onclick = () => {
   F.period='12'; F.from=null; F.to=null; F.divisions=null; F.groups=null;
   F.collections=null; F.years=null; F.series='';
@@ -1137,6 +1187,13 @@ document.getElementById('client-share').onchange = e => { F.clientShare = parseF
   document.getElementById(id).onchange =
     () => readProductFilters(D2, ['div-coll-select','div-year-select','div-series-input'], loadDivision);
 });
+document.getElementById('div-chan-select').onchange = () => {
+  const sel = document.getElementById('div-chan-select');
+  const picked = [...sel.selectedOptions].map(o => o.value);
+  const all = [...sel.options].map(o => o.value);
+  D2.channels = picked.length === all.length ? null : picked;
+  loadDivision();
+};
 document.querySelectorAll('[data-all],[data-none]').forEach(b => {
   b.onclick = () => {
     const isAll = b.hasAttribute('data-all');
@@ -1146,6 +1203,18 @@ document.querySelectorAll('[data-all],[data-none]').forEach(b => {
     readChecks(key);
   };
 });
+
+// Park the filter panel in the sticky bar before the first fetch, so it is already
+// in place when the page paints.
+(function(){
+  const slot = document.getElementById('filter-slot');
+  const panel = document.getElementById('filters');
+  if (slot && panel && panel.parentElement !== slot) {
+    slot.replaceChildren(panel);
+    panel.classList.remove('mb-4');
+  }
+  showTab('all');
+})();
 
 load();
 </script>

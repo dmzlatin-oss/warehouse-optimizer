@@ -273,7 +273,7 @@ def dashboard_api(request):
     sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end)
              .filter(warehouse__division__in=divisions)
              .filter(sku__product_group__name__in=groups)
-             .filter(product_q))
+             .filter(product_q if product_q is not None else Q(pk__gte=1)))
     # Stock figures are balances carried forward, not the rows of one date, so the
     # shared period-level map is built that way too.
     # Two shapes from one pass: scoped by (division, group, sku) for the group
@@ -1066,7 +1066,7 @@ def _clients_by_channel(sales, threshold):
 # --------------------------------------------------------------------------
 # One division in detail: daily chart, standards, clients, SKU list
 # --------------------------------------------------------------------------
-def _division_series(start, end, division, groups, snap, product_q=None):
+def _division_series(start, end, division, groups, snap, product_q=None, channel_q=None):
     """Daily sales, revenue and the stock balance for one division.
 
     How the balance is built
@@ -1099,7 +1099,8 @@ def _division_series(start, end, division, groups, snap, product_q=None):
 
     sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                          warehouse__division=division)
-             .filter(product_q))
+             .filter(product_q if product_q is not None else Q(pk__gte=1))
+             .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
     if groups:
         sales = sales.filter(sku__product_group__name__in=groups)
 
@@ -1114,8 +1115,11 @@ def _division_series(start, end, division, groups, snap, product_q=None):
         u = r['sku__unit_of_measure'] or '(без ед.)'
         cell['by_unit'][u] = cell['by_unit'].get(u, 0.0) + q
 
+    # Stock carries no channel - it is a balance. The channel filter therefore
+    # cannot narrow it, and the coverage has to say so: dividing an all-channel
+    # balance by one channel's sales reported 420 days of cover for DIY.
     stock_qs = (StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
-                .filter(product_q))
+                .filter(product_q if product_q is not None else Q(pk__gte=1)))
     if groups:
         stock_qs = stock_qs.filter(sku__product_group__name__in=groups)
 
@@ -1267,7 +1271,7 @@ def _monthly_standards(division, months, only_groups):
     return out
 
 
-def _sku_rows(task, division, groups, start, end, snap, product_q=None):
+def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=None):
     """Every SKU of the selection with its standards, stock and sales.
 
     This is the "down to the article" level: one row per SKU, sortable by any
@@ -1280,15 +1284,25 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None):
 
     if not task or not _task_info(task)['standards_ready']:
         return []
+    selected = set(AssortmentResultItem.objects.filter(task=task, selected=True)
+                   .values_list('sku_id', flat=True))
+    auto = set(AssortmentResultItem.objects.filter(task=task, auto_selected=True)
+               .values_list('sku_id', flat=True))
+
+    # The article list follows the task, not the standards table. A run examined
+    # 4689 SKUs but produced standards for 3716 of them; the other 973 were left
+    # out for lack of a sales history, 953 of them still hold stock, and none are
+    # active - so listing only standards hid every inactive position with stock.
+    examined = set(AssortmentResultItem.objects.filter(task=task)
+                   .values_list('sku_id', flat=True))
     std = AssortmentStandard.objects.filter(task=task)
     if groups:
         std = std.filter(sku__product_group__name__in=groups)
     if product_q is not None:
         std = std.filter(product_q)
-    selected = set(AssortmentResultItem.objects.filter(task=task, selected=True)
-                   .values_list('sku_id', flat=True))
-    auto = set(AssortmentResultItem.objects.filter(task=task, auto_selected=True)
-               .values_list('sku_id', flat=True))
+    standards = {r['sku_id']: r for r in
+                 std.values('sku_id', 'safety_stock', 'reorder_point', 'max_stock',
+                            'forecast_model', 'abc_div', 'is_new', 'mape')}
 
     # stock balance carried to the snapshot
     stock = {}
@@ -1310,38 +1324,69 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None):
         sales[r['sku_id']] = (_f(r['q']) or 0.0, _f(r['r']) or 0.0)
 
     rows = []
-    for r in std.values('sku_id', 'sku__is_active', 'safety_stock', 'reorder_point',
-                        'max_stock', 'forecast_model', 'abc_div', 'is_new', 'mape'):
-        sku_id = r['sku_id']
+    # Iterate the SKUs the task examined, and take their standards where they exist.
+    # A position without standards shows "нет данных" rather than being hidden.
+    active = {s.pk: s.is_active for s in SKU.objects.filter(pk__in=examined)}
+    for sku_id in examined:
+        r = standards.get(sku_id)
         qty, uom = stock.get(sku_id, (0.0, None))
         sold, rev = sales.get(sku_id, (0.0, 0.0))
-        ss = _f(r['safety_stock']) or 0.0
-        mx = _f(r['max_stock']) or 0.0
-        # How many times the stock turns over in the period: sales divided by the
-        # closing balance. Guarded, because a balance of 2 units against 4239 sold
-        # produces 2377x, which reads as fantastic performance while really saying
-        # "this article was out of stock". Above 20x the number says nothing useful
-        # about turnover, so it is left out and the stock column tells the story.
-        turnover = (sold / qty) if qty >= 1 else None
+        ss = _f(r['safety_stock']) if r else None
+        mx = _f(r['max_stock']) if r else None
+        rop = _f(r['reorder_point']) if r else None
+        # Turnover uses the same formula as the rest of the project:
+        #     дней в периоде / покрытие в днях
+        # Sales over stock is NOT turnover - it is months of cover, and it blows up
+        # on a near-empty balance (2 units left against 4239 sold gave 2377x).
+        # Turnover = days of the period / coverage in days. A tiny balance gives a
+        # tiny coverage and an enormous turnover: 0.02 units left yields 64288x,
+        # which says "the article is gone", not "it sells fast". Above ~50 a month
+        # the figure carries no information, so it is left out and the stock column
+        # tells the story.
+        coverage = (qty / (sold / days)) if sold > 0 else None
+        turnover = (days / coverage) if (coverage and coverage >= days / 50) else None
         rows.append(OrderedDict([
             ('sku_id', sku_id),
             ('in_matrix', sku_id in selected),
             ('matrix_edit', (sku_id in selected) != (sku_id in auto)),
-            ('is_active', bool(r['sku__is_active'])),
+            ('is_active', bool(active.get(sku_id))),
+            ('has_standards', r is not None),
             ('safety_stock', ss),
-            ('reorder_point', _f(r['reorder_point']) or 0.0),
+            ('reorder_point', rop),
             ('max_stock', mx),
             ('stock', qty),
-            ('stock_ratio', (qty / ss) if ss > 0 else None),
+            ('stock_ratio', (qty / ss) if (ss and ss > 0) else None),
             ('turnover', turnover),
             ('sales_qty', sold),
             ('sales_revenue', rev),
-            ('model', r['forecast_model']),
-            ('abc', r['abc_div'] or '—'),
-            ('is_new', bool(r['is_new'])),
-            ('mape', _f(r['mape'])),
+            ('model', r['forecast_model'] if r else None),
+            ('abc', (r['abc_div'] or '—') if r else '—'),
+            ('is_new', bool(r['is_new']) if r else False),
+            ('mape', _f(r['mape']) if r else None),
             ('uom', uom),
         ]))
+    # group membership comes from the SKU table, so apply the group/product cut
+    # to the article list itself rather than only to the standards
+    if groups or product_q is not None:
+        # The article list has to respect the same cut as everything else, and the
+        # standards-based query above cannot do it: a SKU without standards is
+        # exactly the one that would drop out. Filter on SKU directly - that is
+        # why product_q is built with the sku__ prefix, stripped here.
+        #
+        # One query, not one per clause: rebuilding the filter inside the loop ran
+        # 4694 queries and turned a 2-second response into 160 seconds.
+        qs = SKU.objects.filter(pk__in=examined)
+        if groups:
+            qs = qs.filter(product_group__name__in=groups)
+        for clause in (product_q.children if product_q is not None else []):
+            name = str(next(iter(clause)))
+            value = list(clause)[1]
+            if name.startswith('sku__'):
+                name = name[len('sku__'):]
+            qs = qs.filter(**{name: value})
+        keep = set(qs.values_list('id', flat=True))
+        rows = [r for r in rows if r['sku_id'] in keep]
+
     # names in one query
     ids = [r['sku_id'] for r in rows]
     info = {s.pk: (s.exchange_code, s.name, s.product_group_id) for s in SKU.objects.filter(pk__in=ids)}
@@ -1395,6 +1440,18 @@ def division_api(request):
     only_years = _csv(request.GET.get('years'))
     series_q = (request.GET.get('series') or '').strip()
     product_q = _product_q(only_collections, only_years, series_q)
+    # Sales channels. The export carries two spellings of the distribution channel
+    # ("Дистриб. и Розница" and "Дистр и розница."), which are the same business and
+    # are merged for reporting; filtering by either keeps both.
+    channels_q = _csv(request.GET.get('channels'))
+    channel_q = Q()
+    if channels_q:
+        merged = [c for c in channels_q if merge_channel(c) == MERGED_LABEL]
+        plain = [c for c in channels_q if c not in merged]
+        channel_q = Q(channel__in=channels_q)
+        if merged:
+            channel_q |= Q(channel__iexact='дистриб. и розница')
+            channel_q |= Q(channel__iexact='дистр и розница.')
 
     if not division:
         names = (SalesHistory.objects.exclude(warehouse__division='')
@@ -1404,7 +1461,7 @@ def division_api(request):
     task = _pick_task(division, start.isoformat(), end.isoformat())
     info = _task_info(task)
 
-    series, units = _division_series(start, end, division, groups, snap, product_q)
+    series, units = _division_series(start, end, division, groups, snap, product_q, channel_q)
     months = sorted({row['date'][:7] for row in series})
 
     # Coverage needs one denominator, so pick the unit that carries the most sales
@@ -1413,7 +1470,8 @@ def division_api(request):
     # mislead. The primary unit is named in the UI next to the figure.
     by_unit = (SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                            warehouse__division=division)
-               .filter(product_q))
+               .filter(product_q if product_q is not None else Q(pk__gte=1))
+               .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
     if groups:
         by_unit = by_unit.filter(sku__product_group__name__in=groups)
     unit_sales = {}
@@ -1433,7 +1491,8 @@ def division_api(request):
     primary_sales = {}
     sq = (SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                       warehouse__division=division)
-          .filter(product_q))
+          .filter(product_q if product_q is not None else Q(pk__gte=1))
+          .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
     if groups:
         sq = sq.filter(sku__product_group__name__in=groups)
     if primary_unit:
@@ -1450,11 +1509,12 @@ def division_api(request):
                                  / (row['sales_qty'] / row['days']))
                                 if row['sales_qty'] and ms and row['unit'] else None)
 
-    skus = _sku_rows(task, division, groups, start, end, snap, product_q)
+    skus = _sku_rows(task, division, groups, start, end, snap, product_q, days)
 
     sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                          warehouse__division=division)
-             .filter(product_q))
+             .filter(product_q if product_q is not None else Q(pk__gte=1))
+             .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
     if groups:
         sales = sales.filter(sku__product_group__name__in=groups)
     clients = _clients_by_channel(sales, 0.05)
@@ -1483,6 +1543,13 @@ def division_api(request):
                              .values_list('collection_year', flat=True).distinct()},
                             reverse=True),
         'series_query': series_q,
+        'channels_all': sorted({v for v in SalesHistory.objects
+                                .exclude(channel='')
+                                .values_list('channel', flat=True).distinct() if v}),
+        'channels': channels_q,
+        # Stock is a balance and has no channel, so filtering sales by channel
+        # while stock stays whole makes coverage meaningless. The UI says so.
+        'channel_filter_affects_coverage': bool(channels_q),
         'task': info,
         'series': series,
         'units': units,
@@ -1502,6 +1569,8 @@ def division_api(request):
             'in_matrix': sum(1 for r in skus if r['in_matrix']),
             'matrix_edits': sum(1 for r in skus if r['matrix_edit']),
             'is_new': sum(1 for r in skus if r['is_new']),
+            'is_active': sum(1 for r in skus if r['is_active']),
+            'no_standards': sum(1 for r in skus if not r['has_standards']),
         },
     })
 
