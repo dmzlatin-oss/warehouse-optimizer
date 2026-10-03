@@ -344,8 +344,6 @@ def dashboard_api(request):
 
 
     # --- product groups x divisions ---------------------------------------
-    group_grid = _group_grid(sales, carried_scoped, cards, tasks_by_div, stock_by_sku,
-                             groups, days)
 
     # --- product groups opened up (matrix, ABC, sales, stock, coverage) ----
     group_matrix = _group_matrix_block(sales, carried_scoped, cards, tasks_by_div,
@@ -386,29 +384,11 @@ def dashboard_api(request):
         pass
     clients = _clients_by_channel(sales, threshold)
 
-    scopes = _scopes(request, tasks_by_div)
 
     # --- comparison table (one row per division) --------------------------
-    comparison = [{
-        'division': c['division'],
-        'in_matrix': c['in_matrix'],
-        'total_skus': c['total_skus'],
-        'matrix_share': c['matrix_share'],
-        'revenue': c['revenue'],
-        'profit': c['profit'],
-        'qty_total': c['qty_total'],
-        'stock_total': c['stock_total'],
-        'coverage_days': c['coverage_days'],
-        'turnover': c['turnover'],
-        'mape_avg': c['mape_avg'],
-        'is_new_share': c['is_new_share'],
-        'standards_ready': bool((c['task'] or {}).get('standards_ready')),
-    } for c in cards]
-
     return JsonResponse({
         'window': {'start': start.isoformat(), 'end': end.isoformat(),
                    'days': days, 'months': round(days / 30.4)},
-        'comparison': comparison,
         'stock_date': snap.isoformat() if snap else None,
         'data_range': {'first': first_date.isoformat(), 'last': last_date.isoformat()},
         'period_choices': _period_choices(first_date, last_date),
@@ -417,16 +397,12 @@ def dashboard_api(request):
         'groups_all': groups_all,
         'groups': groups,
         'cards': cards,
-        'group_grid': group_grid,
         'group_matrix': group_matrix,
         'group_months': group_months,
         'alerts': alerts,
         'trend': trend,
         'clients': clients,
         'client_threshold': threshold,
-        'scopes': scopes,
-        'groupings': _available_groupings(),
-        'group_labels': GROUP_LABELS,
         'sku_total': SKU.objects.filter(is_active=True).count(),
         'overstock_x': OVERSTOCK_X,
         'understock_x': UNDERSTOCK_X,
@@ -877,50 +853,6 @@ def _group_matrix_block(sales, stock, cards, tasks_by_div, stock_by_sku, groups,
     return rows_out
 
 
-def _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days):
-    """Product group x division grid: what each group holds and how risky it is.
-
-    A table stays readable at 13 groups x N divisions, unlike a card wall.
-    """
-    from apps.storage_standards.models import AssortmentStandard
-
-    divs = [c['division'] for c in cards]
-    if not divs or not groups:
-        return []
-
-    rows = []
-    for g in groups:
-        gs = sales.filter(sku__product_group__name=g)
-        cell = {'group': g, 'sales': {}, 'stock': {}, 'std': {}, 'flags': {}}
-        for div in divs:
-            qty = _f(gs.filter(warehouse__division=div).aggregate(q=Sum('quantity'))['q']) or 0.0
-            stk = sum(q for (dv, gg, _sku), (q, _u) in stock.items()
-                      if gg == g and dv == div)
-            daily = qty / days if qty else None
-            cell['sales'][div] = qty
-            cell['stock'][div] = stk
-            cell['std'][div] = None
-            task = tasks_by_div.get(div)
-            if task and _task_info(task)['standards_ready']:
-                ss = _f(AssortmentStandard.objects.filter(
-                    task=task, sku__product_group__name=g
-                ).aggregate(s=Sum('safety_stock'))['s']) or 0.0
-                cell['std'][div] = ss
-                cell['flags'][div] = ('over' if (stk > OVERSTOCK_X * ss and ss > 0)
-                                      else 'under' if (ss > 0 and stk < UNDERSTOCK_X * ss)
-                                      else None)
-            else:
-                cell['flags'][div] = 'nostd'
-        # aggregate risk marker for the row
-        flags = [v for v in cell['flags'].values() if v]
-        cell['flag'] = 'over' if flags.count('over') >= max(1, len(divs) // 2) else (
-            'under' if flags.count('under') >= max(1, len(divs) // 2) else None)
-        rows.append(cell)
-
-    rows.sort(key=lambda r: -sum(r['sales'].values()))
-    return rows
-
-
 def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
     """Deterministic checks. No model involved - each item is a plain count."""
     from apps.storage_standards.models import AssortmentStandard
@@ -1087,88 +1019,6 @@ def _clients_by_channel(sales, threshold):
                        'share': (o_rev / ch_rev) if ch_rev else None},
         })
     return blocks
-
-
-def _available_groupings():
-    """Groupings that really occur in the data.
-
-    The dashboard must not offer a cut that would render an empty panel: on a
-    fresh database several of these columns are unset for every SKU.
-    """
-    from apps.storage_standards.models import AssortmentStandard
-
-    out = {}
-    qs = AssortmentStandard.objects.all()
-    out['abc'] = (qs.exclude(abc_div__isnull=True)
-                  .values_list('abc_div', flat=True).distinct().count())
-    out['demand_type'] = (qs.exclude(demand_type__isnull=True)
-                          .values_list('demand_type', flat=True).distinct().count())
-    out['ss_method'] = (qs.exclude(ss_method__isnull=True)
-                        .values_list('ss_method', flat=True).distinct().count())
-    out['business_line'] = (qs.exclude(sku__business_line__isnull=True)
-                            .values_list('sku__business_line__name', flat=True).distinct().count())
-    out['product_group'] = (qs.exclude(sku__product_group__isnull=True)
-                            .values_list('sku__product_group__name', flat=True).distinct().count())
-    return out
-
-
-GROUP_LABELS = {
-    'abc': 'Группа ABC',
-    'demand_type': 'Тип спроса',
-    'ss_method': 'Метод страхового запаса',
-    'business_line': 'Бизнес-направление',
-    'product_group': 'Товарная группа',
-    'all': 'Все SKU',
-}
-
-
-def _scopes(request, tasks_by_div):
-    """Standards split by the selected grouping (same documents as the cards)."""
-    from apps.storage_standards.models import AssortmentStandard
-
-    mode = (request.GET.get('group_by') or 'abc').strip() or 'abc'
-
-    def key_of(row):
-        if mode == 'abc':
-            return row.get('abc_div') or '—'
-        if mode == 'demand_type':
-            return row.get('demand_type') or '—'
-        if mode == 'ss_method':
-            return row.get('ss_method') or '—'
-        if mode == 'business_line':
-            return row.get('bl') or '—'
-        if mode == 'product_group':
-            return row.get('pg') or '—'
-        return 'Все SKU'
-
-    by_div = {}
-    for div, task in tasks_by_div.items():
-        if not task or not _task_info(task)['standards_ready']:
-            by_div[div] = {'standards_ready': False, 'buckets': []}
-            continue
-        buckets = {}
-        rows = (AssortmentStandard.objects.filter(task=task)
-                .values('abc_div', 'demand_type', 'ss_method',
-                        'sku__business_line__name', 'sku__product_group__name')
-                .annotate(n=Count('id'), ss=Sum('safety_stock'),
-                          mx=Sum('max_stock'), rop=Sum('reorder_point')))
-        for row in rows:
-            row['bl'] = row.get('sku__business_line__name')
-            row['pg'] = row.get('sku__product_group__name')
-            k = key_of(row)
-            b = buckets.setdefault(k, {'label': k, 'skus': 0, 'safety_stock': 0.0,
-                                       'max_stock': 0.0, 'reorder_point': 0.0})
-            b['skus'] += row['n']
-            b['safety_stock'] += _f(row['ss']) or 0.0
-            b['max_stock'] += _f(row['mx']) or 0.0
-            b['reorder_point'] += _f(row['rop']) or 0.0
-        ordered = sorted(buckets.values(), key=lambda b: (-b['safety_stock'], b['label']))
-        if mode == 'abc':
-            rank = {'A': 0, 'B': 1, 'C': 2, '—': 9}
-            ordered.sort(key=lambda b: (rank.get(b['label'], 5), -b['safety_stock']))
-        by_div[div] = {'standards_ready': True, 'buckets': ordered[:14]}
-
-    return {'mode': mode, 'label': GROUP_LABELS.get(mode, mode), 'by_division': by_div}
 
 
 @login_required
