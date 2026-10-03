@@ -12,19 +12,26 @@
 
 <!-- ======== ЗАКРЕПЛЁННАЯ ШАПКА: вкладки + отборы всегда сверху ======== -->
 <div id="sticky-bar" class="sticky top-0 z-30 bg-gray-100 pt-2 pb-2 -mx-2 px-2 shadow-sm">
-    <div class="flex items-center justify-between gap-3 mb-2">
-        <div class="flex gap-1">
-            <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
-            <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
+    <div class="flex items-center justify-between gap-3 flex-wrap">
+        <div class="flex items-center gap-2">
+            <button id="btn-filters" class="px-2 py-1.5 border rounded bg-white hover:bg-gray-50 text-xs"
+                    title="Показать или скрыть отборы">
+                <i class="fas fa-sliders-h mr-1"></i>Отборы
+                <span id="filter-badge" class="ml-1 px-1.5 rounded bg-blue-100 text-blue-800"></span>
+            </button>
+            <div class="flex gap-1">
+                <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
+                <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
+            </div>
         </div>
         <div class="flex items-center gap-2 text-xs">
-            <span id="filter-badge" class="hidden px-1.5 rounded bg-blue-100 text-blue-800"></span>
+            <span id="filter-summary-sticky" class="text-gray-500"></span>
             <button id="btn-reset" class="px-2 py-1 border rounded bg-white hover:bg-gray-50" title="Сбросить все отборы">
                 <i class="fas fa-times"></i> Сбросить
             </button>
         </div>
     </div>
-    <!-- панель отборов переезжает сюда при отрисовке -->
+    <!-- панель отборов переезжает сюда при отрисовке и скрывается кнопкой выше -->
     <div id="filter-slot"></div>
 </div>
 
@@ -70,16 +77,19 @@
             </label>
             <select id="coll-select" multiple size="4"
                     class="w-full border rounded px-2 py-1 text-xs"></select>
+            <button data-clear="coll-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
         </div>
         <div>
             <label class="block text-xs font-medium text-gray-600 mb-1.5">Год коллекции</label>
             <select id="year-select" multiple size="4"
                     class="w-full border rounded px-2 py-1 text-xs"></select>
+            <button data-clear="year-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
         </div>
         <div>
             <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
             <input type="text" id="series-input" placeholder="начните вводить название…"
                    class="w-full border rounded px-2 py-1 text-xs">
+            <button data-clear-input="series-input" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             <p class="text-[10px] text-gray-400 mt-1">Тем больше тысячи — ищется по входу подстроки.</p>
         </div>
     </div>
@@ -191,16 +201,19 @@
                 </label>
                 <select id="div-coll-select" multiple size="4"
                         class="w-full border rounded px-2 py-1 text-xs"></select>
+                <button data-clear="div-coll-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             </div>
             <div>
                 <label class="block text-xs font-medium text-gray-600 mb-1.5">Год коллекции</label>
                 <select id="div-year-select" multiple size="4"
                         class="w-full border rounded px-2 py-1 text-xs"></select>
+                <button data-clear="div-year-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             </div>
             <div>
                 <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
                 <input type="text" id="div-series-input" placeholder="начните вводить название…"
                        class="w-full border rounded px-2 py-1 text-xs">
+                <button data-clear-input="div-series-input" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             </div>
         </div>
         <div class="mt-3 pt-3 border-t">
@@ -209,6 +222,7 @@
             </label>
             <select id="div-chan-select" multiple size="3"
                     class="w-full border rounded px-2 py-1 text-xs"></select>
+            <button data-clear="div-chan-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             <p class="text-[10px] text-gray-400 mt-1">
                 Без отбора — все каналы. Два написания одного канала («Дистриб. и Розница» и
                 «Дистр и розница.») считаются вместе: это один канал, записанный по-разному.
@@ -326,6 +340,26 @@ function fillProductFilters(d, ids, state){
   }
 }
 
+function stickySummary(state, divisionsLabel){
+  const parts = [];
+  if (state.period === 'custom') parts.push(`${state.from} — ${state.to}`);
+  else parts.push(`${state.period} мес.`);
+  if (state.groups) parts.push(`групп: ${state.groups.length}`);
+  if (state.collections) parts.push(`коллекций: ${state.collections.length}`);
+  if (state.years) parts.push(`годов: ${state.years.length}`);
+  if (state.series) parts.push(`тема «${state.series}»`);
+  if (state.channels) parts.push(`каналов: ${state.channels.length}`);
+  const el = document.getElementById('filter-summary-sticky');
+  if (el) el.textContent = parts.join(' · ');
+  const badge = document.getElementById('filter-badge');
+  const n = (state.groups?1:0) + (state.collections?1:0) + (state.years?1:0)
+          + (state.series?1:0) + (state.channels?1:0);
+  if (badge) {
+    badge.textContent = n;
+    badge.className = n ? 'ml-1 px-1.5 rounded bg-blue-100 text-blue-800' : 'hidden';
+  }
+}
+
 function readProductFilters(state, ids, reload){
   const [collSel, yearSel, seriesInp] = ids;
   const coll = [...document.getElementById(collSel).selectedOptions].map(o => o.value);
@@ -390,6 +424,7 @@ function renderFilters(d){
   syncChecks('div', d.divisions_all, F.divisions);
   syncChecks('grp', d.groups_all, F.groups);
   fillProductFilters(d, ['coll-select','year-select','series-input','coll-count'], F);
+  stickySummary(F);
   document.getElementById('div-count').textContent = `${d.divisions.length} из ${d.divisions_all.length}`;
   document.getElementById('grp-count').textContent = `${d.groups.length} из ${d.groups_all.length}`;
 
@@ -403,11 +438,6 @@ function renderFilters(d){
   if (F.series) parts.push(`тема: «${F.series}»`);
   document.getElementById('filter-summary').textContent = parts.join(' · ');
 
-  const badge = document.getElementById('filter-badge');
-  const n = (F.divisions ? 1 : 0) + (F.groups ? 1 : 0)
-          + (F.collections ? 1 : 0) + (F.years ? 1 : 0) + (F.series ? 1 : 0)
-          + (F.period !== '12' || F.from ? 1 : 0);
-  badge.textContent = n; badge.className = n ? 'ml-1 px-1.5 rounded bg-blue-100 text-blue-800' : 'hidden';
 
 }
 
@@ -697,6 +727,7 @@ function renderDivPeriods(d){
   document.getElementById('div-ch-count').textContent =
     (D2.channels ? D2.channels.length : (d.channels_all || []).length)
     + ' из ' + (d.channels_all || []).length;
+  stickySummary(D2);
   document.getElementById('div-grp-count').textContent =
     `${(D2.groups || d.groups_all).length} из ${d.groups_all.length}`;
 }
@@ -779,18 +810,14 @@ function renderDailyChart(d){
   };
 
   // Turnover is a ratio, not a quantity: written above each month rather than as
-  // a fourth line. Same formula the rest of the project uses:
-  //
-  //     оборот = дней в периоде / покрытие в днях
-  //
-  // The earlier figure (monthly sales ÷ stock) was NOT turnover - it was how many
-  // months of sales the balance represents, so a "0.32x" meant "half a month of
-  // cover", which is a coverage reading wearing the wrong label.
+  // another line. Definition: продажи месяца ÷ средние остатки месяца.
+  // Both figures are for the SAME month - not the period's sales against one
+  // month's balance, which is what produced meaningless numbers before.
+  // Turnover of a warehouse: the month's sales divided by the stock it carried on
+  // average during that month. The server sends it, computed from the daily
+  // balances rather than from the closing figure.
   const turnoverByMonth = {};
-  months.forEach(m => {
-    turnoverByMonth[m.month] = (m.coverage_days && m.coverage_days > 0)
-      ? m.days / m.coverage_days : null;
-  });
+  months.forEach(m => { turnoverByMonth[m.month] = (m.turnover != null) ? m.turnover : null; });
 
   // Vertical dashed line on the first day of each month.
   const monthStarts = [];
@@ -799,16 +826,27 @@ function renderDailyChart(d){
     if (day === 1) monthStarts.push({ x: i, label: x.date.slice(0, 7) });
   });
 
+  // The balance is drawn in two parts: the part that belongs to the active
+  // assortment and the part sitting in lines the nomenclature has closed. Closed
+  // positions still take up space, and showing one number hides that.
+  const stockActive = (x) => (unit ? (x.stock_active_by_unit || {})[unit] : null);
+  const stockInactive = (x) => (unit ? (x.stock_inactive_by_unit || {})[unit] : null);
+
   const ds = [
     { type:'bar', label:`Продажи, ${unit||'ед.'}/день`, data: d.series.map(qtyOf),
       backgroundColor:'#93c5fd', borderRadius:1, order:6 },
-    { type:'line', label:`Остаток, ${unit||'ед.'}`, data: d.series.map(stockOf),
+    { type:'line', label:`Остаток — активный ассортимент, ${unit||'ед.'}`, data: d.series.map(stockActive),
       borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,.07)', borderWidth:2.2,
       pointRadius:0, stepped:true, fill:true, order:5 },
+    { type:'line', label:`Остаток — закрытые позиции, ${unit||'ед.'}`, data: d.series.map(stockInactive),
+      borderColor:'#a855f7', backgroundColor:'rgba(168,85,247,.06)', borderWidth:2,
+      borderDash:[5,3], pointRadius:0, stepped:true, fill:true, order:4 },
     { type:'line', label:'Страховой запас', data: step('safety_stock'),
-      borderColor:'#059669', borderWidth:1.8, borderDash:[], pointRadius:0, stepped:true, order:4 },
+      borderColor:'#059669', borderWidth:2.4, borderDash:[], pointRadius:0, stepped:true, order:3 },
     { type:'line', label:'Максимальный запас', data: step('max_stock'),
-      borderColor:'#7c3aed', borderWidth:1.4, borderDash:[7,4], pointRadius:0, stepped:true, order:3 },
+      // Max stock sat 8px under the chart edge: a 1.4px dashed line up there reads
+      // as a frame, not as data. Wider stroke plus headroom on the scale.
+      borderColor:'#7c3aed', borderWidth:2.2, borderDash:[9,5], pointRadius:0, stepped:true, order:2 },
   ];
 
   // Turnover written above the middle day of each month.
@@ -866,7 +904,8 @@ function renderDailyChart(d){
       layout:{ padding:{ top: 16 } },
       interaction:{ mode:'index', intersect:false },
       plugins:{
-        legend:{ labels:{ boxWidth:10, font:{size:10} } },
+        // legend below the plot: with five series it was eating the top third
+        legend:{ position:'bottom', labels:{ boxWidth:12, font:{size:10}, padding:10 } },
         monthSeparators:{},
         tooltip:{ callbacks:{
           title:(it) => it[0].label,
@@ -876,7 +915,7 @@ function renderDailyChart(d){
       scales:{
         y:{ ticks:{ callback:v=>fmtInt(v), font:{size:9} },
             title:{ display:true, text:unit || 'количество', font:{size:9} },
-            beginAtZero:true },
+            beginAtZero:true, grace:'12%' },
         x:{ ticks:{ maxRotation:0, autoSkip:true, maxTicksLimit:14, font:{size:8} },
             grid:{ display:false } },
       },
@@ -945,7 +984,6 @@ const SKU_COLS = [
   { key:'safety_stock',  label:'СЗ', type:'n' },
   { key:'reorder_point', label:'ТЗ', type:'n' },
   { key:'max_stock',     label:'Макс', type:'n' },
-  { key:'stock_ratio',   label:'Остаток ÷ СЗ', type:'f' },
   { key:'turnover',      label:'Оборачиваемость', type:'f' },
   { key:'mape',          label:'MAPE', type:'p' },
 ];
@@ -979,7 +1017,7 @@ function renderSkuTable(d){
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = продажи за период ÷ остаток на конец.`
     + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
-    + `<br><b>Остаток ÷ СЗ</b> — во сколько раз остаток больше страхового запаса.`
+
     + `<br><b>Активный</b> — статус в номенклатурном справочнике. Расчёт охватывает и неактивные`
     + ` позиции: ${fmtInt((d.skus||[]).filter(r=>!r.is_active).length)} из ${fmtInt(d.sku_total)}`
     + ` неактивны, часть из них всё ещё лежит на складе.`
@@ -1060,6 +1098,38 @@ function showTab(which){
   td.className = 'px-4 py-2 rounded text-sm font-medium ' + (!all ? 'bg-gray-800 text-white' : 'bg-white shadow');
   if (!all && !DIV) loadDivision();
 }
+// Each dimension gets its own "сбросить": in a multi-select "all ticked" means
+// "no filter", which is not obvious once a filter is on, so the way back has to
+// be visible next to the control it clears.
+document.querySelectorAll('[data-clear]').forEach(b => {
+  b.onclick = () => {
+    const id = b.dataset.clear;
+    const el = document.getElementById(id);
+    [...el.options].forEach(o => { o.selected = true });   // all = no filter
+    if (id === 'div-chan-select') { D2.channels = null; loadDivision(); return; }
+    if (id.startsWith('div-')) {
+      readProductFilters(D2,
+        ['div-coll-select', 'div-year-select', 'div-series-input'], loadDivision);
+    } else {
+      readProductFilters(F, ['coll-select', 'year-select', 'series-input'], load);
+    }
+  };
+});
+document.querySelectorAll('[data-clear-input]').forEach(b => {
+  b.onclick = () => {
+    const el = document.getElementById(b.dataset.clearInput);
+    el.value = '';
+    el.dispatchEvent(new Event('change'));
+  };
+});
+
+// The filter panel takes a third of the screen on a long page; the button collapses
+// it and leaves only the tabs and a summary of what is active.
+document.getElementById('btn-filters').onclick = () => {
+  const slot = document.getElementById('filter-slot');
+  const collapsed = slot.classList.toggle('hidden');
+  try { localStorage.setItem('dash_filters_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+};
 document.getElementById('tab-all').onclick = () => showTab('all');
 document.getElementById('tab-div').onclick = () => showTab('div');
 document.getElementById('div-select').onchange = e => { D2.division = e.target.value; loadDivision(); };
@@ -1206,6 +1276,11 @@ document.querySelectorAll('[data-all],[data-none]').forEach(b => {
     slot.replaceChildren(panel);
     panel.classList.remove('mb-4');
   }
+  // Open by default; collapsing it is a choice that survives a reload, because a
+  // long page always ends up needing it again.
+  try {
+    if (localStorage.getItem('dash_filters_collapsed') === '1') slot.classList.add('hidden');
+  } catch (e) {}
   showTab('all');
 })();
 

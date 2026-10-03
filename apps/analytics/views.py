@@ -1070,6 +1070,11 @@ def _clients_by_channel(sales, threshold):
 # --------------------------------------------------------------------------
 # One division in detail: daily chart, standards, clients, SKU list
 # --------------------------------------------------------------------------
+def _active_flags(qs):
+    """sku_id -> is_active, read from the same queryset the balances come from."""
+    return dict(qs.values_list('sku_id', 'sku__is_active').distinct())
+
+
 def _division_series(start, end, division, groups, snap, product_q=None, channel_q=None):
     """Daily sales, revenue and the stock balance for one division.
 
@@ -1139,6 +1144,10 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
 
     rows = {}
     units = set()
+    # is_active is read alongside: the balance is split so the chart can show the
+    # part of the stock that belongs to the active assortment apart from the part
+    # sitting in positions the nomenclature has since closed.
+    active_flags = _active_flags(stock_qs)
     for sku_id, g, uom, q, d in (stock_qs.values_list('sku_id', 'sku__product_group__name',
                                                        'sku__unit_of_measure',
                                                        'stock_quantity', 'date')
@@ -1150,6 +1159,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
             units.add(uom)
 
     total = {}
+    total_active = {}
     held = {}
     for key, lst in rows.items():
         opening = None
@@ -1160,7 +1170,10 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
                 break
         if opening is not None:
             held[key] = opening
-            total[key[1]] = total.get(key[1], 0.0) + opening
+            u = key[1]
+            total[u] = total.get(u, 0.0) + opening
+            if active_flags.get(key[0]):
+                total_active[u] = total_active.get(u, 0.0) + opening
 
     uploads_per_day = {}
     for key, lst in rows.items():
@@ -1180,7 +1193,10 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
         todays = uploads_per_day.get(day, ())
         for key, q in todays:
             u = key[1]
-            total[u] = total.get(u, 0.0) + q - held.get(key, 0.0)
+            prev = held.get(key, 0.0)
+            total[u] = total.get(u, 0.0) + q - prev
+            if active_flags.get(key[0]):
+                total_active[u] = total_active.get(u, 0.0) + q - prev
             held[key] = q
         s = per_day.get(day) or {'qty': 0.0, 'rev': 0.0, 'by_unit': {}}
         reported = len({k for k, _q in todays})
@@ -1193,6 +1209,12 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
             # one entry per unit; a single number would be meaningless as soon as a
             # division trades m2 together with pieces
             ('stock_by_unit', dict(total)),
+            # the same balance split by whether the article is still in the active
+            # assortment - closed lines keep taking up space and the chart should
+            # show them apart from the stock the business actually plans on
+            ('stock_active_by_unit', dict(total_active)),
+            ('stock_inactive_by_unit', {u: round(total.get(u, 0.0) - total_active.get(u, 0.0), 4)
+                                        for u in total}),
             ('uploads', reported),
             ('skus_total', len(held)),
             # most balances on this day are older than a week, so the line is
@@ -1237,12 +1259,29 @@ def _monthly_standards(division, months, only_groups):
                      'criterion': task.optimization_criterion})
 
     def _covering(month):
-        """The newest run whose range covers the whole of that month."""
+        """Which run represents this month.
+
+        Several runs usually cover the same month - Балт и СПб has three periods
+        (61: 2025-05..2026-04, 60: 2025-06..2026-05, 66: 2025-07..2026-06) and the
+        last one spans all twelve months of the default window. Picking by id gave
+        the same run for every month, which is exactly the flat line the reader
+        saw, and hid the fact that the older calculations say something different.
+
+        So a month takes the run whose own period ENDS on or after that month: the
+        newest view that is genuinely about it. 2025-05 and 2025-06 then show runs
+        61 and 60, and only the months the longest run reaches show 66.
+        """
         y, mo = int(month[:4]), int(month[5:7])
         first = f"{y:04d}-{mo:02d}-01"
         last = f"{y:04d}-{mo:02d}-{_cal.monthrange(y, mo)[1]:02d}"
-        hit = [r for r in runs if r['from'] <= first and r['to'] >= last]
-        return hit[0] if hit else None
+        ends = [r for r in runs if r['from'] <= last and r['to'] >= last]
+        if ends:
+            # newest by the period end, then by id
+            return max(ends, key=lambda r: (r['to'], r['id']))
+        covering = [r for r in runs if r['from'] <= first and r['to'] >= first]
+        if covering:
+            return max(covering, key=lambda r: (r['to'], r['id']))
+        return None
 
     cache = {}
     out = []
@@ -1338,17 +1377,18 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
         ss = _f(r['safety_stock']) if r else None
         mx = _f(r['max_stock']) if r else None
         rop = _f(r['reorder_point']) if r else None
-        # Turnover uses the same formula as the rest of the project:
-        #     дней в периоде / покрытие в днях
-        # Sales over stock is NOT turnover - it is months of cover, and it blows up
-        # on a near-empty balance (2 units left against 4239 sold gave 2377x).
-        # Turnover = days of the period / coverage in days. A tiny balance gives a
-        # tiny coverage and an enormous turnover: 0.02 units left yields 64288x,
-        # which says "the article is gone", not "it sells fast". Above ~50 a month
-        # the figure carries no information, so it is left out and the stock column
-        # tells the story.
+        # Turnover of a warehouse: stock divided by the sales it carried. Same
+        # definition as the chart, where it is monthly sales over the month's
+        # average stock - there the period is one month, here it is the chosen
+        # window, and both divide sales by the stock that produced them.
+        #
+        # Guarded both ways: sales over stock was months-of-cover, not turnover,
+        # and dividing by a near-empty balance explodes (2 units left against
+        # 4239 sold gives 2119x, which says the article is gone).
         coverage = (qty / (sold / days)) if sold > 0 else None
-        turnover = (days / coverage) if (coverage and coverage >= days / 50) else None
+        turnover = (qty / sold) if (sold > 0 and qty >= 1) else None
+        if turnover is not None and turnover > 50:
+            turnover = None        # no useful information, the stock column says it
         rows.append(OrderedDict([
             ('sku_id', sku_id),
             ('in_matrix', sku_id in selected),
@@ -1509,9 +1549,17 @@ def division_api(request):
         ms = [x for x in series if x['date'][:7] == row['month']]
         row['sales_qty'] = primary_sales.get(row['month'], 0.0)
         row['stock_by_unit'] = ms[-1]['stock_by_unit'] if ms else {}
-        row['coverage_days'] = ((ms[-1]['stock_by_unit'].get(row['unit'], 0.0)
-                                 / (row['sales_qty'] / row['days']))
-                                if row['sales_qty'] and ms and row['unit'] else None)
+        # Turnover of a warehouse: average stock of the month divided by the sales
+        # of that month. Using the closing balance instead would divide one day's
+        # figure by a month's selling, and the average is what actually sat on the
+        # shelves while the month was traded.
+        avg_stock = (sum((x['stock_by_unit'] or {}).get(row['unit'], 0.0) for x in ms) / len(ms)) if ms else None
+        row['avg_stock'] = avg_stock
+        daily = (row['sales_qty'] / row['days']) if row['sales_qty'] else None
+        row['coverage_days'] = ((avg_stock / daily)
+                                if (daily and avg_stock is not None) else None)
+        row['turnover'] = ((row['sales_qty'] / avg_stock)
+                           if (row['sales_qty'] and avg_stock) else None)
 
     # The UI shows 400 articles at a time and filters client-side, so the whole
     # list is built but only a slice travels. 3.2 MB per click was most of the
