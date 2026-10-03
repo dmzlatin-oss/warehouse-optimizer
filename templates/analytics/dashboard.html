@@ -59,6 +59,27 @@
             </div>
         </div>
     </div>
+    <div class="mt-3 pt-3 border-t grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1.5">
+                Коллекция <span id="coll-count" class="text-gray-400"></span>
+            </label>
+            <select id="coll-select" multiple size="4"
+                    class="w-full border rounded px-2 py-1 text-xs"></select>
+        </div>
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1.5">Год коллекции</label>
+            <select id="year-select" multiple size="4"
+                    class="w-full border rounded px-2 py-1 text-xs"></select>
+        </div>
+        <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
+            <input type="text" id="series-input" placeholder="начните вводить название…"
+                   class="w-full border rounded px-2 py-1 text-xs">
+            <p class="text-[10px] text-gray-400 mt-1">Тем больше тысячи — ищется по входу подстроки.</p>
+        </div>
+    </div>
+
     <div class="mt-3 pt-3 border-t flex items-center justify-between">
         <div class="flex items-center gap-2 text-xs">
             <label class="text-gray-600">Доля клиента в канале:</label>
@@ -161,35 +182,41 @@
                 </div>
             </div>
         </div>
+        <div class="mt-3 pt-3 border-t grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1.5">
+                    Коллекция <span id="div-coll-count" class="text-gray-400"></span>
+                </label>
+                <select id="div-coll-select" multiple size="4"
+                        class="w-full border rounded px-2 py-1 text-xs"></select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1.5">Год коллекции</label>
+                <select id="div-year-select" multiple size="4"
+                        class="w-full border rounded px-2 py-1 text-xs"></select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
+                <input type="text" id="div-series-input" placeholder="начните вводить название…"
+                       class="w-full border rounded px-2 py-1 text-xs">
+            </div>
+        </div>
     </div>
 
     <!-- итоги по подразделению -->
     <div id="div-summary" class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4"></div>
 
-    <!-- продажи по дням (гистограммы) + остатки (линия) -->
+    <!-- ОДИН график: продажи и остатки по дням + нормативы по месяцам -->
     <div class="bg-white rounded-lg shadow p-4 mb-4">
         <div class="flex items-center justify-between mb-1">
-            <h3 class="font-semibold text-sm">Продажи и остатки по дням</h3>
+            <h3 class="font-semibold text-sm">Продажи, остатки и нормативы</h3>
             <span class="text-xs text-gray-400" id="div-chart-note"></span>
         </div>
-        <p class="text-xs text-gray-400 mb-3" id="div-unit-note"></p>
-        <div style="position:relative;height:340px;width:100%">
+        <p class="text-xs text-gray-400 mb-2" id="div-unit-note"></p>
+        <div style="position:relative;height:420px;width:100%">
             <canvas id="dailyChart"></canvas>
         </div>
-        <p class="text-xs text-gray-400 mt-2">
-            Столбцы — продажи за день. Линия — остаток на конец дня. Остаток переносится с последней
-            выгрузки: склад присылает позицию, только когда баланс изменился, поэтому в «тихие» дни
-            линия повторяет предыдущее значение, а не падает в ноль.
-        </p>
-    </div>
-
-    <!-- нормативы по месяцам: ступеньки -->
-    <div class="bg-white rounded-lg shadow p-4 mb-4">
-        <h3 class="font-semibold text-sm mb-1">Остаток и нормативы по месяцам</h3>
-        <p class="text-xs text-gray-400 mb-3" id="std-note"></p>
-        <div style="position:relative;height:320px;width:100%">
-            <canvas id="standardsChart"></canvas>
-        </div>
+        <p class="text-xs text-gray-400 mt-2" id="std-note"></p>
     </div>
 
     <!-- клиенты этого подразделения -->
@@ -241,6 +268,7 @@
 const F = {
   period: '12', from: null, to: null,
   divisions: null, groups: null,      // null = all selected
+  collections: null, years: null, series: '',
   clientShare: 0.05,
 };
 let DATA = null;
@@ -263,6 +291,39 @@ function fmtMoney(v){
 }
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
   .replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+/** Fill and sync the format / collection / theme controls for either tab. */
+function fillProductFilters(d, ids, state){
+  const [collSel, yearSel, seriesInp, collCount] = ids;
+  const coll = document.getElementById(collSel);
+  if (!coll.dataset.ready) {
+    coll.dataset.ready = '1';
+    (d.collections_all || []).forEach(x => coll.add(new Option(x, x)));
+    const yr = document.getElementById(yearSel);
+    (d.years_all || []).forEach(x => yr.add(new Option(String(x), String(x))));
+  }
+  const sel = new Set(state.collections || []);
+  [...coll.options].forEach(o => { o.selected = sel.has(o.value); });
+  const ys = new Set((state.years || []).map(String));
+  [...document.getElementById(yearSel).options].forEach(o => { o.selected = ys.has(o.value); });
+  document.getElementById(seriesInp).value = state.series || '';
+  if (collCount) {
+    const n = state.collections ? state.collections.length : (d.collections_all || []).length;
+    document.getElementById(collCount).textContent = n + ' из ' + (d.collections_all || []).length;
+  }
+}
+
+function readProductFilters(state, ids, reload){
+  const [collSel, yearSel, seriesInp] = ids;
+  const coll = [...document.getElementById(collSel).selectedOptions].map(o => o.value);
+  const all = [...document.getElementById(collSel).options].map(o => o.value);
+  state.collections = coll.length === all.length ? null : coll;
+  const yrs = [...document.getElementById(yearSel).selectedOptions].map(o => o.value);
+  const ally = [...document.getElementById(yearSel).options].map(o => o.value);
+  state.years = yrs.length === ally.length ? null : yrs;
+  state.series = (document.getElementById(seriesInp).value || '').trim();
+  reload();
+}
 
 function renderFilters(d){
   const p = document.getElementById('period-opts');
@@ -315,6 +376,7 @@ function renderFilters(d){
   }
   syncChecks('div', d.divisions_all, F.divisions);
   syncChecks('grp', d.groups_all, F.groups);
+  fillProductFilters(d, ['coll-select','year-select','series-input','coll-count'], F);
   document.getElementById('div-count').textContent = `${d.divisions.length} из ${d.divisions_all.length}`;
   document.getElementById('grp-count').textContent = `${d.groups.length} из ${d.groups_all.length}`;
 
@@ -323,10 +385,15 @@ function renderFilters(d){
   else parts.push(`период ${F.period} мес.`);
   if (F.divisions) parts.push(`подразделений: ${F.divisions.length}`);
   if (F.groups) parts.push(`групп: ${F.groups.length}`);
+  if (F.collections) parts.push(`коллекций: ${F.collections.length}`);
+  if (F.years) parts.push(`годов: ${F.years.length}`);
+  if (F.series) parts.push(`тема: «${F.series}»`);
   document.getElementById('filter-summary').textContent = parts.join(' · ');
 
   const badge = document.getElementById('filter-badge');
-  const n = (F.divisions ? 1 : 0) + (F.groups ? 1 : 0) + (F.period !== '12' || F.from ? 1 : 0);
+  const n = (F.divisions ? 1 : 0) + (F.groups ? 1 : 0)
+          + (F.collections ? 1 : 0) + (F.years ? 1 : 0) + (F.series ? 1 : 0)
+          + (F.period !== '12' || F.from ? 1 : 0);
   badge.textContent = n; badge.className = n ? 'ml-1 px-1.5 rounded bg-blue-100 text-blue-800' : 'hidden';
 
 }
@@ -559,7 +626,8 @@ function renderGroupMatrix(d){
 
 
 // ===================== TAB 2: ONE DIVISION IN DETAIL ======================
-const D2 = { period:'12', from:null, to:null, division:'', groups:null, skuFilter:'all' };
+const D2 = { period:'12', from:null, to:null, division:'', groups:null, skuFilter:'all',
+              collections:null, years:null, series:'' };
 let DIV = null, dailyChart = null, stdChart = null;
 
 function renderDivPeriods(d){
@@ -605,6 +673,7 @@ function renderDivPeriods(d){
     });
   }
   gl.querySelectorAll('input').forEach(i => { i.checked = !D2.groups || D2.groups.includes(i.value); });
+  fillProductFilters(d, ['div-coll-select','div-year-select','div-series-input','div-coll-count'], D2);
   document.getElementById('div-grp-count').textContent =
     `${(D2.groups || d.groups_all).length} из ${d.groups_all.length}`;
 }
@@ -623,6 +692,9 @@ function divQuery(){
   if (D2.period === 'custom' && D2.from && D2.to) { p.set('from', D2.from); p.set('to', D2.to); }
   if (D2.division) p.set('division', D2.division);
   if (D2.groups) p.set('groups', D2.groups.join(','));
+  if (D2.collections) p.set('collections', D2.collections.join(','));
+  if (D2.years) p.set('years', D2.years.join(','));
+  if (D2.series) p.set('series', D2.series);
   return p.toString();
 }
 
@@ -648,102 +720,145 @@ function renderDivSummary(d){
 
 function renderDailyChart(d){
   if (dailyChart) { dailyChart.destroy(); dailyChart = null; }
-  const cv = document.getElementById('dailyChart');
-  const labels = d.series.map(x => x.date);
   const unit = d.primary_unit;
-  const cols = ['#2563eb','#059669','#d97706','#7c3aed'];
+  const months = d.monthly_standards || [];
+  const byMonth = {};
+  months.forEach(m => { byMonth[m.month] = m; });
 
-  // sales and stock live on different scales, so the stock line goes on its own
-  // axis - otherwise the balance (hundreds of thousands) flattens the sales bars
+  // One axis for everything. Sales and stock were on separate scales before, which
+  // made the two series impossible to compare - and a shared axis is only honest
+  // when the figures share a unit, which is why the unit is named on the chart.
+  const qtyOf = (x) => (unit ? (x.sales_qty_by_unit || {})[unit] : x.sales_qty);
+  const stockOf = (x) => (unit ? (x.stock_by_unit || {})[unit] : null);
+
+  // Standards are a monthly figure: each is drawn as a step across the days of its
+  // month, so the daily axis and the monthly run coexist on one chart.
+  const step = (key) => {
+    const out = new Array(d.series.length).fill(null);
+    let cur = null;
+    d.series.forEach((x, i) => {
+      const m = byMonth[x.date.slice(0, 7)];
+      const v = m ? (m[key] || {})[unit] : null;
+      if (v != null) cur = v;
+      out[i] = cur;
+    });
+    return out;
+  };
+
+  // Turnover is a ratio, not a quantity: it is written above each month instead of
+  // adding a fourth axis to an already busy chart.
+  const turnoverByMonth = {};
+  months.forEach(m => {
+    const u = (m.stock_by_unit || {})[unit];
+    turnoverByMonth[m.month] = (m.sales_qty && u > 0) ? m.sales_qty / u : null;
+  });
+
+  // Vertical dashed line on the first day of each month.
+  const monthStarts = [];
+  d.series.forEach((x, i) => {
+    const day = Number(x.date.slice(8, 10));
+    if (day === 1) monthStarts.push({ x: i, label: x.date.slice(0, 7) });
+  });
+
   const ds = [
-    { type:'bar', label:`Продажи (${unit || 'ед.'})`, yAxisID:'y',
-      data: d.series.map(x => unit ? (x.sales_qty_by_unit ? x.sales_qty_by_unit[unit] : null) : x.sales_qty),
-      backgroundColor:'#93c5fd', borderRadius:1, order:2 },
-    { type:'line', label:`Остаток (${unit || 'ед.'})`, yAxisID:'y1',
-      data: d.series.map(x => (unit ? x.stock_by_unit[unit] : null)),
-      borderColor:'#dc2626', backgroundColor:'#dc2626', borderWidth:2,
-      pointRadius:0, tension:0, stepped:true, order:1 },
+    { type:'bar', label:`Продажи, ${unit||'ед.'}/день`, data: d.series.map(qtyOf),
+      backgroundColor:'#93c5fd', borderRadius:1, order:6 },
+    { type:'line', label:`Остаток, ${unit||'ед.'}`, data: d.series.map(stockOf),
+      borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,.07)', borderWidth:2.2,
+      pointRadius:0, stepped:true, fill:true, order:5 },
+    { type:'line', label:'Страховой запас', data: step('safety_stock'),
+      borderColor:'#059669', borderWidth:1.8, borderDash:[], pointRadius:0, stepped:true, order:4 },
+    { type:'line', label:'Максимальный запас', data: step('max_stock'),
+      borderColor:'#7c3aed', borderWidth:1.4, borderDash:[7,4], pointRadius:0, stepped:true, order:3 },
   ];
-  dailyChart = new Chart(cv, {
-    data:{ labels, datasets: ds },
-    options:{
-      responsive:true, maintainAspectRatio:false, aspectRatio:2.6,
-      interaction:{ mode:'index', intersect:false },
-      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } },
-        tooltip:{ callbacks:{ title:(it)=> it[0].label,
-          label:(c)=> ` ${c.dataset.label}: ${fmtInt(c.parsed.y)}` } } },
-      scales:{
-        y:{ position:'left', ticks:{ callback:v=>fmtInt(v), font:{size:9} },
-            title:{ display:true, text:`Продажи, ${unit||''}/день`, font:{size:9} } },
-        y1:{ position:'right', grid:{ drawOnChartArea:false },
-             ticks:{ callback:v=>fmtInt(v), font:{size:9} },
-             title:{ display:true, text:`Остаток, ${unit||''}`, font:{size:9} } },
-        x:{ ticks:{ maxRotation:0, autoSkip:true, maxTicksLimit:12, font:{size:9} } } },
-    },
-  });
-  document.getElementById('div-chart-note').textContent =
-    `${d.series.length} дн · остаток перенесён с последней выгрузки`;
-  document.getElementById('div-unit-note').innerHTML =
-    `Покрытие и линия остатка считаются в единице <b>${esc(unit || '—')}</b> — `
-    + `у подразделения несколько единиц, и одна цифра без указания единицы вводила бы в заблуждение. `
-    + (d.units.length > 1 ? `В выборке: ${d.units.map(esc).join(', ')}.` : '');
-}
 
-function renderStandardsChart(d){
-  if (stdChart) { stdChart.destroy(); stdChart = null; }
-  const unit = d.primary_unit;
-  const m = d.monthly_standards;
-  document.getElementById('std-note').innerHTML = d.task.standards_ready
-    ? `Значения по месяцам, ${esc(unit||'')}. Линии ступенчатые: норматив рассчитан один раз `
-      + `на выбранный период — помесячной истории расчёта в базе нет, поэтому все месяцы `
-      + `показывают один и тот же расчёт. Шкала одна, так что высоту линий можно сравнивать `
-      + `между собой. Если две линии совпали, значит суммы нормативов за месяц равны.`
-    : 'Нет рассчитанных нормативов для этого подразделения и периода.';
-
-  const pick = (key) => m.map(x => {
-    const v = (x[key] || {})[unit];
-    return v == null ? null : v;
+  // Turnover written above the middle day of each month.
+  const turnoverLabels = {};
+  const idxByMonth = {};
+  d.series.forEach((x, i) => {
+    const m = x.date.slice(0, 7);
+    (idxByMonth[m] = idxByMonth[m] || []).push(i);
   });
-  stdChart = new Chart(document.getElementById('standardsChart'), {
-    data:{
-      labels: m.map(x => x.month),
-      datasets:[
-        { type:'line', label:`Остаток (${unit||''})`, data: m.map(x => (x.stock_by_unit||{})[unit] ?? null),
-          borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,.08)', borderWidth:2,
-          pointRadius:2, stepped:true, fill:true, yAxisID:'y' },
-        // Turnover is a ratio, not a quantity, so it gets its own axis on the
-        // right: days of trading per stock unit, i.e. how many times the balance
-        // turns over in that month.
-        { type:'line', label:'Оборачиваемость', data: m.map(x => {
-            const st = (x.stock_by_unit||{})[unit];
-            return (x.sales_qty && st != null && st > 0) ? x.sales_qty / st : null;
-          }),
-          borderColor:'#0891b2', borderWidth:2, pointRadius:2, stepped:true,
-          yAxisID:'y2' },
-        // Offset the dashed line so it stays visible where two series nearly
-        // coincide - at this scale the two sit within a pixel of each other and
-        // the maximum looked like it was missing.
-        { type:'line', label:'Страховой запас', data: pick('safety_stock'),
-          borderColor:'#059669', borderWidth:2.5, pointRadius:3, stepped:true, borderDash:[] },
-        { type:'line', label:'Максимальный запас', data: pick('max_stock'),
-          borderColor:'#7c3aed', borderWidth:1.5, borderDash:[8,5], pointRadius:4,
-          stepped:true, pointStyle:'rectRot' },
-      ],
+  Object.entries(idxByMonth).forEach(([m, idx]) => {
+    const v = turnoverByMonth[m];
+    if (v != null) turnoverLabels[idx[Math.floor(idx.length / 2)]] = `${fmt2(v)}×`;
+  });
+
+  const monthPlugin = {
+    id: 'monthSeparators',
+    afterDatasetsDraw(chart, _args, opts) {
+      const { ctx, chartArea, scales } = chart;
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(120,120,120,.45)';
+      monthStarts.forEach(m => {
+        const px = scales.x.getPixelForValue(m.x);
+        if (px < chartArea.left || px > chartArea.right) return;
+        ctx.beginPath();
+        ctx.moveTo(px, chartArea.top);
+        ctx.lineTo(px, chartArea.bottom);
+        ctx.stroke();
+      });
+      // month name at the top of each separator
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(90,90,90,.85)';
+      ctx.font = '10px sans-serif';
+      monthStarts.forEach(m => {
+        const px = scales.x.getPixelForValue(m.x);
+        if (px < chartArea.left || px > chartArea.right) return;
+        ctx.fillText(m.label, px + 3, chartArea.top + 11);
+      });
+      // turnover above the middle of each month
+      ctx.fillStyle = '#0891b2';
+      ctx.font = 'bold 10px sans-serif';
+      Object.entries(turnoverLabels).forEach(([i, label]) => {
+        const px = scales.x.getPixelForValue(Number(i));
+        ctx.fillText(label, px, chartArea.top - 4);
+      });
+      ctx.restore();
     },
-    options:{ responsive:true, maintainAspectRatio:false, aspectRatio:2.6,
+  };
+
+  dailyChart = new Chart(document.getElementById('dailyChart'), {
+    type:'bar',
+    data:{ labels: d.series.map(x => x.date), datasets: ds },
+    options:{ responsive:true, maintainAspectRatio:false, aspectRatio:2.2,
+      layout:{ padding:{ top: 16 } },
       interaction:{ mode:'index', intersect:false },
-      plugins:{ legend:{ labels:{ boxWidth:10, font:{size:10} } },
-        tooltip:{ callbacks:{ label:(c)=> c.dataset.yAxisID === 'y2'
-          ? ` Оборачиваемость: ${fmt2(c.parsed.y)}×`
-          : ` ${c.dataset.label}: ${fmtInt(c.parsed.y)}` } } },
+      plugins:{
+        legend:{ labels:{ boxWidth:10, font:{size:10} } },
+        monthSeparators:{},
+        tooltip:{ callbacks:{
+          title:(it) => it[0].label,
+          label:(c) => ` ${c.dataset.label}: ${fmtInt(c.parsed.y)}`,
+        } },
+      },
       scales:{
         y:{ ticks:{ callback:v=>fmtInt(v), font:{size:9} },
-            title:{ display:true, text:`Количество, ${unit||''}`, font:{size:9} } },
-        y2:{ position:'right', grid:{ drawOnChartArea:false },
-             ticks:{ callback:v=>fmt1(v)+'×', font:{size:9} },
-             title:{ display:true, text:'Оборачиваемость', font:{size:9} } },
-        x:{ ticks:{ font:{size:9}, maxRotation:0 } } } },
+            title:{ display:true, text:unit || 'количество', font:{size:9} },
+            beginAtZero:true },
+        x:{ ticks:{ maxRotation:0, autoSkip:true, maxTicksLimit:14, font:{size:8} },
+            grid:{ display:false } },
+      },
+    },
+    plugins:[monthPlugin],
   });
+
+  const days = d.series.length;
+  document.getElementById('div-chart-note').textContent =
+    `${days} дн · одна шкала, единица ${unit || '—'}`;
+  document.getElementById('div-unit-note').innerHTML =
+    `Продажи — столбцы, остаток — красная линия (переносится с последней выгрузки: склад присылает `
+    + `позицию, только когда баланс изменился). Пунктирные вертикальные линии — начало месяца. `
+    + `Бирюзовые цифры сверху — оборачиваемость месяца. `
+    + `Нормативы показаны ступеньками по месяцам: где расчёта нет, линия прерывается.`;
+
+  const runs = months.filter(m => m.has_run).length;
+  document.getElementById('std-note').innerHTML = runs
+    ? `Страховой и максимальный запас — результат расчёта, он есть за ${runs} из ${months.length} `
+      + `месяцев выбранного периода. Линия идёт ступеньками и прерывается там, где расчёта не было.`
+    : `За выбранный период нет ни одного расчёта с нормативами — линии не показаны.`;
 }
 
 function renderDivClients(d){
@@ -780,13 +895,19 @@ const SKU_COLS = [
   { key:'abc',           label:'ABC', type:'t' },
   { key:'in_matrix',     label:'Матрица', type:'b' },
   { key:'matrix_edit',   label:'Правка', type:'b' },
+  // Every SKU in the calculation is active by definition, so this column only
+  // ever says yes. It is kept because it was asked for, and it is the column to
+  // drop if it turns out to be noise.
+  { key:'is_active',     label:'Активный', type:'b' },
+  { key:'is_new',        label:'Новинка', type:'b' },
   { key:'sales_qty',     label:'Продажи', type:'n' },
   { key:'sales_revenue', label:'Выручка', type:'m' },
   { key:'stock',         label:'Остаток', type:'n' },
   { key:'safety_stock',  label:'СЗ', type:'n' },
   { key:'reorder_point', label:'ТЗ', type:'n' },
   { key:'max_stock',     label:'Макс', type:'n' },
-  { key:'stock_ratio',   label:'× СЗ', type:'f' },
+  { key:'stock_ratio',   label:'Остаток ÷ СЗ', type:'f' },
+  { key:'turnover',      label:'Оборачиваемость', type:'f' },
   { key:'mape',          label:'MAPE', type:'p' },
 ];
 let skuSort = { key:'sales_revenue', dir:-1 };
@@ -814,8 +935,17 @@ function renderSkuTable(d){
     return skuSort.dir * (Number(av) - Number(bv));
   });
   const unit = d.primary_unit || '';
-  document.getElementById('sku-note').textContent =
-    `${fmtInt(rows.length)} из ${fmtInt(d.sku_total)} SKU · объёмы в ${unit || 'натуральных единицах'}`;
+  // Spelled out because two of the columns are easy to misread:
+  // «Остаток ÷ СЗ» is a ratio, «Оборачиваемость» is period sales over the closing
+  // balance - a huge figure there means the article was almost out of stock, not
+  // that it sold brilliantly.
+  document.getElementById('sku-note').innerHTML =
+    `${fmtInt(rows.length)} из ${fmtInt(d.sku_total)} SKU · объёмы в ${esc(unit || 'натуральных единицах')}`
+    + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
+    + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
+    + `<br><b>Оборачиваемость</b> = продажи за период ÷ остаток на конец.`
+    + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
+    + `<br><b>Остаток ÷ СЗ</b> — во сколько раз остаток больше страхового запаса.`;
   const cell = (r, c) => {
     let v;
     if (c.key === 'in_matrix')      v = r.in_matrix ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
@@ -824,6 +954,16 @@ function renderSkuTable(d){
       v = r.stock_ratio == null ? '—'
           : `<span class="${r.stock_ratio > 5 ? 'text-red-600 font-semibold' : r.stock_ratio < 0.2 ? 'text-amber-600' : ''}">${fmt1(r.stock_ratio)}×</span>`;
     }
+    else if (c.key === 'turnover') {
+      // sales divided by the stock that was there - how many times it turned over
+      v = r.turnover == null ? '—'
+          : `<span class="${r.turnover < 0.5 ? 'text-red-600 font-medium' : r.turnover > 4 ? 'text-green-700' : ''}">${fmt2(r.turnover)}×</span>`;
+    }
+    else if (c.key === 'is_active')
+      v = r.is_active ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
+    else if (c.key === 'is_new')
+      v = r.is_new ? '<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px]">новый</span>'
+                   : '<span class="text-gray-300">—</span>';
     else if (c.key === 'mape')        v = r.mape == null ? '—' : fmtPct(r.mape/100, 0);
     else if (c.key === 'sales_revenue') v = fmtMoney(r.sales_revenue);
     else if (c.key === 'name')        v = esc(r.name || '—');
@@ -861,7 +1001,6 @@ async function loadDivision(){
   renderDivPeriods(d);
   renderDivSummary(d);
   renderDailyChart(d);
-  renderStandardsChart(d);
   renderDivClients(d);
   renderSkuTable(d);
 }
@@ -931,6 +1070,9 @@ function buildQuery(){
   if (F.period === 'custom' && F.from && F.to) { p.set('from', F.from); p.set('to', F.to); }
   if (F.divisions) p.set('divisions', F.divisions.join(','));
   if (F.groups) p.set('groups', F.groups.join(','));
+  if (F.collections) p.set('collections', F.collections.join(','));
+  if (F.years) p.set('years', F.years.join(','));
+  if (F.series) p.set('series', F.series);
   p.set('client_share', F.clientShare);
   return p.toString();
 }
@@ -971,6 +1113,7 @@ document.getElementById('btn-filters').onclick = () =>
   document.getElementById('filters').classList.toggle('hidden');
 document.getElementById('btn-reset').onclick = () => {
   F.period='12'; F.from=null; F.to=null; F.divisions=null; F.groups=null;
+  F.collections=null; F.years=null; F.series='';
   F.clientShare=0.05;
   document.getElementById('client-share').value='0.05';
   document.getElementById('drill').classList.add('hidden');
@@ -986,6 +1129,14 @@ document.getElementById('apply-custom').onclick = () => {
 document.getElementById('client-share').onchange = e => { F.clientShare = parseFloat(e.target.value); load(); };
 // "select all" / "clear all" - both buttons need which list they belong to and
 // whether they check or uncheck, so read the attributes explicitly.
+['coll-select','year-select','series-input'].forEach(id => {
+  document.getElementById(id).onchange =
+    () => readProductFilters(F, ['coll-select','year-select','series-input'], load);
+});
+['div-coll-select','div-year-select','div-series-input'].forEach(id => {
+  document.getElementById(id).onchange =
+    () => readProductFilters(D2, ['div-coll-select','div-year-select','div-series-input'], loadDivision);
+});
 document.querySelectorAll('[data-all],[data-none]').forEach(b => {
   b.onclick = () => {
     const isAll = b.hasAttribute('data-all');
