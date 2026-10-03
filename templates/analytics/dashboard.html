@@ -155,31 +155,29 @@
     <div class="divide-y divide-gray-100" id="clients"></div>
 </div>
 
-<!-- ============ НОМЕНКЛАТУРНЫЕ ГРУППЫ: МАТРИЦА, ABC, ЗАПАС ============ -->
+<!-- ============ ГРУППЫ: АССОРТИМЕНТ, ПРОДАЖИ, ЗАПАС ПО МЕСЯЦАМ ======== -->
 <div class="bg-white rounded-lg shadow mb-4">
     <div class="px-4 py-2.5 border-b flex items-center justify-between">
         <div>
-            <h2 class="font-semibold text-sm">Группы: матрица, ABC, продажи, запас</h2>
+            <h2 class="font-semibold text-sm">Подразделение → группа → месяц</h2>
             <p class="text-xs text-gray-400 mt-0.5" id="gm-note">
-                Матрица раскрыта по группам: доля считается от всех SKU группы, которые
-                задача рассмотрела.
+                Продажи и выручка — среднее за месяц выбранного периода.
+                Запас — на конец периода. Нажмите на группу, чтобы увидеть месяцы.
             </p>
         </div>
-        <div class="flex items-center gap-1 text-xs">
-            <button data-gm-view="div" class="px-2 py-1 rounded bg-gray-800 text-white">по подразделениям</button>
-            <button data-gm-view="total" class="px-2 py-1 rounded bg-white border">итого по группам</button>
-        </div>
+        <div class="text-xs text-gray-400">клик по группе раскрывает месяцы</div>
     </div>
 
-    <div class="overflow-x-auto" id="gm-table" style="max-height:600px;overflow-y:auto"></div>
+    <div class="px-2" id="gm-root"></div>
 
     <div class="px-4 py-2 border-t text-xs text-gray-400">
-        <span class="inline-block mr-3"><b>SKU в группе</b> — сколько разных артикулов в группе;
-            <b>доля</b> считается от суммы по подразделениям, где один SKU учитывается в каждом</span>
-        <span class="inline-block mr-3"><b>В матрицу</b> — итоговое решение, с учётом правок человека</span>
-        <span class="inline-block mr-3"><b>Авто</b> — предложение алгоритма</span>
-        <span class="inline-block mr-3"><b>+/−</b> — что человек добавил или убрал руками</span>
-        <span class="inline-block">Покрытие = остаток на конец периода ÷ средние продажи в день по этой группе</span>
+        <b>Активный ассортимент</b> — число SKU группы со статусом «активен» в номенклатурном
+        справочнике на сегодня. Это один текущий показатель, помесячной истории нет, поэтому на строках месяцев он пуст.<br>
+        <b>Среднее за месяц</b> — продажи и выручка за весь период, делённые на число месяцев с продажами.<br>
+        <b>Покрытие</b> = запас ÷ средние продажи в день. На строке группы это
+        запас на конец периода ÷ (продажи за период ÷ число дней), на строке месяца —
+        запас на конец этого месяца ÷ (продажи месяца ÷ число дней месяца).<br>
+        <b>⚠</b> у даты остатка — день выгрузки заметно полнее обычного: скачок может отражать полноту выгрузки, а не сам склад.
     </div>
 </div>
 
@@ -657,101 +655,101 @@ function renderClients(d){
   }).join('');
 }
 
-// ------------------ product groups: matrix, ABC, stock, coverage ---------
-let gmView = 'div';
+// ------------- divisions -> groups -> months ------------------------------
+const openGroups = new Set();          // "division||group" keys that are expanded
 
 function renderGroupMatrix(d){
-  const el = document.getElementById('gm-table');
-  const gm = d.group_matrix || [];
-  if (!gm.length) { el.innerHTML = '<div class="px-4 py-6 text-xs text-gray-400">Нет данных</div>'; return; }
+  const root = document.getElementById('gm-root');
+  const data = d.group_months || [];
+  if (!data.length) { root.innerHTML = '<div class="py-6 text-xs text-gray-400">Нет данных</div>'; return; }
 
-  const th = (t, cls='') => `<th class="px-2.5 py-2 ${cls} whitespace-nowrap">${t}</th>`;
+  const th = (t, cls='') => `<th class="px-2.5 py-2 ${cls} whitespace-nowrap bg-gray-50 sticky top-0 z-10">${t}</th>`;
   const td = (v, cls='') => `<td class="px-2.5 py-1.5 ${cls}">${v}</td>`;
-  const num = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtInt(v);
-  const pct = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtPct(v, 0);
-  const cov = (v, mixed) => {
+  const D = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtInt(v);
+  const M = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtMoney(v);
+  const P = (v) => v === null || v === undefined ? '<span class="text-gray-300">—</span>' : fmtPct(v, 0);
+  const covCell = (v) => {
     if (v === null || v === undefined) return '<span class="text-gray-300">—</span>';
-    // a mixed-unit group would be adding m2 to шт; say so instead of lying
-    const mark = mixed ? ' <i class="fas fa-exclamation-triangle text-amber-500 text-[10px]" title="в группе есть SKU разных единиц"></i>' : '';
-    const hot = v > 90 ? ' text-red-600 font-semibold' : (v < 30 ? ' text-amber-600' : '');
-    return `<span class="${hot}">${fmtInt(v)} дн</span>${mark}`;
+    const cls = v > 90 ? ' text-red-600 font-semibold' : v < 30 ? ' text-amber-600' : '';
+    return `<span class="${cls}">${fmtInt(v)} дн</span>`;
   };
-  const shareCls = (s) => s === null ? '' : (s >= 0.8 ? ' text-green-700 font-medium' : s < 0.4 ? ' text-red-600' : '');
-  // hand corrections: show only when they exist, they are all zero today
-  const hasEdits = gm.some(g => Object.values(g.per_division).some(v => (v.added|0) || (v.removed|0)));
+  // stock date differs per month; show it small under the figure
+  const stockCell = (q, d) => `${D(q)}${d ? `<span class="block text-[10px] text-gray-400">${esc(d)}</span>` : ''}`;
 
-  let head, body;
-  if (gmView === 'div'){
-    const divs = d.divisions;
-    head = `<thead class="bg-gray-50 sticky top-0 z-10"><tr>
-      ${th('Группа','text-left')}${th('Продажи, шт/м²','text-right')}${th('Выручка','text-right')}
-      ${th('Запас на конец','text-right')}${th('Покрытие','text-right')}
-      ${th('SKU в группе','text-right')}
-      ${divs.map(x => th(esc(x), 'text-right')).join('')}
-      ${th('Правки','text-right')}${th('ABC','text-left')}</tr></thead>`;
-    body = gm.map(g => {
-      const edits = Object.values(g.per_division)
-        .reduce((a,v) => a + (v.added||0) + (v.removed||0), 0);
-      const abcAll = {};
-      Object.values(g.per_division).forEach(v => {
-        Object.entries(v.abc).forEach(([k,n]) => { abcAll[k] = (abcAll[k]||0) + n; });
-      });
-      const abcTxt = ['A','B','C']
-        .filter(k => abcAll[k])
-        .map(k => `<span class="mr-1.5"><b>${k}</b> ${fmtInt(abcAll[k])}</span>`).join('') || '—';
-      return `<tr class="border-t hover:bg-gray-50">
-        ${td(`<span class="font-medium">${esc(g.group)}</span>
-              <span class="block text-[10px] text-gray-400">${esc(g.units.join(', '))}</span>`,'text-left')}
-        ${td(fmtInt(g.sales_qty),'text-right')}
-        ${td(fmtMoney(g.sales_revenue),'text-right')}
-        ${td(fmtInt(g.stock_qty),'text-right')}
-        ${td(cov(g.coverage_days, g.mixed_units),'text-right')}
-        ${td(fmtInt(g.unique_skus),'text-right')}
-        ${divs.map(dv => { const v = g.per_division[dv] || {};
-            return td(`<span class="${shareCls(v.share)}">${pct(v.share)}</span>
-                       <span class="block text-[10px] text-gray-400">${fmtInt(v.sel)} / ${fmtInt(v.total)}</span>`,'text-right');
-          }).join('')}
-        ${td(edits ? `<span class="text-blue-700">${edits}</span>` : '<span class="text-gray-300">нет</span>','text-right')}
-        ${td(`<span class="text-[11px]">${abcTxt}</span>`,'text-left')}</tr>`;
-    }).join('');
-  } else {
-    head = `<thead class="bg-gray-50 sticky top-0 z-10"><tr>
-      ${th('Группа','text-left')}${th('SKU в группе','text-right')}
-      ${th('Всего в задачах','text-right')}${th('В матрицу (итог)','text-right')}
-      ${th('Авто','text-right')}${th('Доля','text-right')}
-      ${th('A','text-right')}${th('B','text-right')}${th('C','text-right')}${th('Без класса','text-right')}
-      ${th('Продажи','text-right')}${th('Запас','text-right')}${th('Покрытие','text-right')}</tr></thead>`;
-    body = gm.map(g => {
-      let tot=0, sel=0, auto=0, edits=0;
-      const abc = {A:0,B:0,C:0,none:0};
-      Object.values(g.per_division).forEach(v => {
-        tot += v.total||0; sel += v.sel||0; auto += v.auto||0;
-        edits += (v.added||0)+(v.removed||0);
-        Object.entries(v.abc||{}).forEach(([k,n]) => { abc[k]=(abc[k]||0)+n; });
-      });
-      // Division totals sum the same SKU once per division that carries it, so
-      // they exceed the real assortment size. Both numbers are shown: the
-      // distinct count, and the sum the matrix percentages are based on.
-      const share = tot ? sel/tot : null;
-      return `<tr class="border-t hover:bg-gray-50">
-        ${td(`<span class="font-medium">${esc(g.group)}</span>
-              <span class="block text-[10px] text-gray-400">${esc(g.units.join(', '))}</span>`,'text-left')}
-        ${td(fmtInt(g.unique_skus),'text-right')}
-        ${td(`<span title="сумма по подразделениям: один SKU учитывается в каждом, где он есть">${fmtInt(tot)}</span>`,'text-right')}
-        ${td(`${fmtInt(sel)}${edits?` <span class="text-[10px] text-blue-700">(${edits})</span>`:''}`,'text-right')}
-        ${td(fmtInt(auto),'text-right')}
-        ${td(`<span class="${shareCls(share)}">${pct(share)}</span>`,'text-right')}
-        ${td(fmtInt(abc.A),'text-right')}${td(fmtInt(abc.B),'text-right')}
-        ${td(fmtInt(abc.C),'text-right')}${td(fmtInt(abc.none),'text-right')}
-        ${td(fmtInt(g.sales_qty),'text-right')}
-        ${td(fmtInt(g.stock_qty),'text-right')}
-        ${td(cov(g.coverage_days, g.mixed_units),'text-right')}</tr>`;
-    }).join('');
-  }
-  el.innerHTML = `<table class="w-full text-xs">${head}<tbody>${body}</tbody></table>`;
-  document.getElementById('gm-note').textContent = hasEdits
-    ? 'Ручные правки в матрице учтены в столбце «В матрицу».'
-    : 'Матрица раскрыта по группам: доля от всех SKU группы. Ручных правок пока нет.';
+  let html = '';
+
+  data.forEach(div => {
+    html += `<div class="border-b last:border-b-0 py-1">
+      <div class="flex items-center gap-2 px-2 py-1.5 bg-gray-50 rounded">
+        <i class="fas fa-building text-gray-400 text-xs"></i>
+        <span class="font-semibold text-sm">${esc(div.division)}</span>
+        <span class="text-xs text-gray-400">активных SKU в группах: ${fmtInt(div.active_skus_total)}</span>
+      </div>
+      <div class="overflow-x-auto"><table class="w-full text-xs">
+        <thead><tr>
+          ${th('Группа','text-left')}${th('Активный ассортимент','text-right')}
+          ${th('Продажи/мес','text-right')}${th('Выручка/мес','text-right')}
+          ${th('Запас на конец','text-right')}${th('Покрытие','text-right')}
+          ${th('Продажи всего','text-right')}
+        </tr></thead><tbody>`;
+
+    div.groups.forEach(g => {
+      const key = div.division + '||' + g.group;
+      const open = openGroups.has(key);
+      html += `<tr class="border-t hover:bg-gray-50 cursor-pointer" data-gkey="${esc(key)}">
+        ${td(`<span class="inline-block w-3 text-gray-400">${open ? '▾' : '▸'}</span>
+               <span class="font-medium">${esc(g.group)}</span>
+               <span class="block text-[10px] text-gray-400">${esc((g.units||[]).join(', '))}</span>`,'text-left')}
+        ${td(D(g.active_skus),'text-right')}
+        ${td(D(g.sales_qty_avg_month),'text-right')}
+        ${td(M(g.sales_revenue_avg_month),'text-right')}
+        ${td(stockCell(g.stock_end, g.stock_end_date),'text-right')}
+        ${td(covCell(g.coverage_days),'text-right')}
+        ${td(`<span class="text-gray-500">${fmtInt(g.sales_qty_total)}</span>`,'text-right')}
+      </tr>`;
+
+      if (open) {
+        html += `<tr class="bg-gray-50/60"><td colspan="7" class="px-0 py-0">
+          <table class="w-full text-xs">
+            <thead><tr>
+              ${th('Месяц','text-left')}${th('Продажи','text-right')}${th('Выручка','text-right')}
+              ${th('Прибыль','text-right')}${th('Запас на конец месяца','text-right')}${th('Покрытие','text-right')}
+              ${th('Активный ассортимент','text-right')}
+            </tr></thead><tbody>`;
+        g.months.forEach(m => {
+          const flag = m.stock_partial
+            ? ' <i class="fas fa-exclamation-triangle text-amber-500 text-[10px]"'
+              + ' title="выгрузка остатков за этот день заметно полнее обычного — скачок запаса может отражать полноту выгрузки, а не сам склад"></i>' : '';
+          html += `<tr class="border-t">
+            ${td(`<span class="pl-4">${esc(m.month)}</span>`,'text-left')}
+            ${td(D(m.sales_qty),'text-right')}
+            ${td(M(m.sales_revenue),'text-right')}
+            ${td(M(m.sales_profit),'text-right')}
+            ${td(stockCell(m.stock_qty, m.stock_date) + flag,'text-right')}
+            ${td(covCell(m.coverage_days),'text-right')}
+            ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>','text-right')}
+          </tr>`;
+        });
+        html += `</tbody></table></td></tr>`;
+      }
+    });
+
+    html += `</tbody></table></div></div>`;
+  });
+
+  root.innerHTML = html;
+
+  root.querySelectorAll('tr[data-gkey]').forEach(tr => {
+    tr.onclick = () => {
+      const k = tr.dataset.gkey;
+      if (openGroups.has(k)) openGroups.delete(k); else openGroups.add(k);
+      renderGroupMatrix(DATA);
+    };
+  });
+
+  document.getElementById('gm-note').innerHTML =
+    'Продажи и выручка — среднее за месяц выбранного периода. Запас — на конец периода. '
+    + 'Нажмите на группу, чтобы увидеть месяцы.';
 }
 
 // ------------------------------------------------------------------ drill
@@ -802,6 +800,7 @@ async function load(){
   }
   DATA = await res.json();
   const d = DATA;
+  openGroups.clear();   // rows belong to the previous window
 
   document.getElementById('dash-period').textContent =
     `Период: ${d.window.start} — ${d.window.end} · остатки на ${d.stock_date || '—'} · `
@@ -834,6 +833,7 @@ document.getElementById('btn-reset').onclick = () => {
   F.clientShare=0.05; F.groupBy='abc'; F.divView='auto'; cmpSort={key:'coverage_days',dir:-1};
   document.getElementById('client-share').value='0.05';
   document.getElementById('drill').classList.add('hidden');
+  openGroups.clear();
   load();
 };
 document.getElementById('apply-custom').onclick = () => {
@@ -844,16 +844,6 @@ document.getElementById('apply-custom').onclick = () => {
 };
 document.getElementById('client-share').onchange = e => { F.clientShare = parseFloat(e.target.value); load(); };
 document.getElementById('group-by').onchange = e => { F.groupBy = e.target.value; load(); };
-document.querySelectorAll('[data-gm-view]').forEach(b => {
-  b.onclick = () => {
-    gmView = b.dataset.gmView;
-    document.querySelectorAll('[data-gm-view]').forEach(x => {
-      x.className = 'px-2 py-1 rounded ' + (x.dataset.gmView === gmView
-        ? 'bg-gray-800 text-white' : 'bg-white border');
-    });
-    if (DATA) renderGroupMatrix(DATA);
-  };
-});
 document.querySelectorAll('[data-view]').forEach(b => {
   b.onclick = () => { F.divView = b.dataset.view; renderDivisions(DATA); };
 });

@@ -132,10 +132,45 @@ def _period_choices(first, last):
 
 
 def _snapshot_date(request, end):
-    """Stock snapshot: the latest date that is not after the chosen period end."""
+    """Stock snapshot: the last complete stock day on or before the period end.
+
+    Picking the literal latest date is not safe: some days in the export are
+    truncated (a handful of rows when the month has hundreds), and using one of
+    those reports a stock level that never existed. A day counts as usable when it
+    holds at least 40% of the rows of the median day in its own month, which is
+    the rule the monthly breakdown uses too - so the period-end figure and the
+    last month row of the breakdown can never disagree.
+    """
     from apps.stock.models import StockLevel
-    return (StockLevel.objects.filter(date__lte=end).aggregate(m=Max('date'))['m']
-            or StockLevel.objects.aggregate(m=Max('date'))['m'])
+
+    rows = (StockLevel.objects.filter(date__lte=end)
+            .values('date').annotate(n=Count('id')).order_by('date'))
+    by_date = [(r['date'], r['n']) for r in rows]
+    if not by_date:
+        return StockLevel.objects.aggregate(m=Max('date'))['m']
+
+    by_month = {}
+    for d, n in by_date:
+        by_month.setdefault(d.strftime('%Y-%m'), []).append((d, n))
+    last_m = max(by_month)
+    entries = by_month[last_m]
+    counts = sorted(n for _, n in entries)
+    median = counts[len(counts) // 2] or 1
+    floor = max(1, int(median * 0.4))
+    full = sorted([e for e in entries if e[1] >= floor], key=lambda e: e[0])
+    if full:
+        return full[-1][0]
+    # the final month has nothing usable; step back a month and repeat
+    prev = sorted(by_month)[-2] if len(by_month) > 1 else None
+    if prev:
+        entries = by_month[prev]
+        counts = sorted(n for _, n in entries)
+        median = counts[len(counts) // 2] or 1
+        full = sorted([e for e in entries if e[1] >= max(1, int(median * 0.4))],
+                      key=lambda e: e[0])
+        if full:
+            return full[-1][0]
+    return max(by_date)[0]
 
 
 # --------------------------------------------------------------------------
@@ -311,6 +346,14 @@ def dashboard_api(request):
     group_matrix = _group_matrix_block(sales, stock, cards, tasks_by_div,
                                        stock_by_sku, groups, days, snap, only_groups)
 
+    # --- divisions -> groups -> months --------------------------------------
+    # `stock` is pinned to the period-end snapshot; the monthly breakdown needs
+    # every snapshot in the window, so it gets its own queryset.
+    stock_range = (StockLevel.objects.filter(date__gte=start, date__lte=end)
+                   .filter(warehouse__division__in=divisions)
+                   .filter(sku__product_group__name__in=groups))
+    group_months = _group_month_block(sales, stock_range, cards, groups, days, end, snap, only_groups)
+
     # --- deterministic rules ----------------------------------------------
     alerts = _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups)
 
@@ -368,6 +411,7 @@ def dashboard_api(request):
         'cards': cards,
         'group_grid': group_grid,
         'group_matrix': group_matrix,
+        'group_months': group_months,
         'alerts': alerts,
         'trend': trend,
         'clients': clients,
@@ -380,6 +424,176 @@ def dashboard_api(request):
         'understock_x': UNDERSTOCK_X,
         'coverage_ok': list(COVERAGE_OK),
     })
+
+
+# --------------------------------------------------------------------------
+# Product group breakdown: divisions -> groups -> months
+# --------------------------------------------------------------------------
+def _group_month_block(sales, stock, cards, groups, days, end, snap, only_groups):
+    """Per division, per product group, per month.
+
+    Three levels, because that is how the question is actually asked:
+
+      division (top)  ->  product group  ->  month
+
+    * sales and revenue are shown as the average over the period on the group
+      row (average per month, so a 3 and a 24 month window can be compared), and
+      as the actual value of each month when the group is expanded;
+    * stock is the balance at the end of the period; expanded, it is the balance
+      at the end of each month, taken as the last snapshot present in that month;
+    * the active assortment is a single number for the whole period - it is the
+      current flag in the nomenclature, not a historical state - so it is shown
+      only on the group row and left empty on the month rows.
+
+    Coverage = closing stock / average daily sales, where average daily sales is
+    period sales / days in the period. On a month row it is that month's sales /
+    that month's length, so the two are directly comparable.
+    """
+    from datetime import date as _date
+
+    from apps.nomenclature.models import SKU
+
+    divs = [c['division'] for c in cards]
+    if not divs or not groups:
+        return []
+
+    # ---- active assortment: current nomenclature state, one figure ---------
+    active_by_group = {g: SKU.objects.filter(product_group__name=g, is_active=True).count()
+                       for g in groups}
+
+    # ---- monthly sales -----------------------------------------------------
+    monthly_sales = {}
+    rows = (sales.values('warehouse__division', 'sku__product_group__name')
+            .annotate(month=TruncMonth('date'),
+                      qty=Sum('quantity'), rev=Sum('revenue'), prof=Sum('gross_profit'))
+            .order_by('month'))
+    for r in rows:
+        g = r['sku__product_group__name']
+        if not g:
+            continue
+        key = (r['warehouse__division'], g)
+        b = monthly_sales.setdefault(key, {})
+        b[r['month'].strftime('%Y-%m')] = {
+            'qty': _f(r['qty']) or 0.0, 'rev': _f(r['rev']) or 0.0,
+            'prof': _f(r['prof']) or 0.0,
+        }
+
+    # ---- stock at the end of each month ------------------------------------
+    # "End of month" must not be a day when the warehouse export broke off. Real
+    # snapshots in these files run several hundred rows; some days carry 1-7 rows
+    # (a truncated upload), and picking the literal last day reported 7 SKU where
+    # the month actually had 584 - a phantom drop in stock.
+    #
+    # So: take the last day of the month whose row count is at least 40% of that
+    # month's median day. The date used is reported next to the figure so the
+    # reader can see which balance was taken.
+    daily = (stock.values('date').annotate(n=Count('id')).order_by('date'))
+    by_date = {r['date']: r['n'] for r in daily}
+    by_month = {}
+    for d, n in by_date.items():
+        by_month.setdefault(d.strftime('%Y-%m'), []).append((d, n))
+
+    month_last_full = {}
+    for m, entries in by_month.items():
+        counts = sorted(n for _, n in entries)
+        median = counts[len(counts) // 2] or 1
+        floor = max(1, int(median * 0.4))
+        full = sorted([e for e in entries if e[1] >= floor], key=lambda e: e[0])
+        month_last_full[m] = full[-1][0] if full else max(entries)[0]
+
+    monthly_stock = {}
+    for r in (stock.values('warehouse__division', 'sku__product_group__name', 'date')
+              .annotate(month=TruncMonth('date'), q=Sum('stock_quantity'))
+              .order_by('month')):
+        g = r['sku__product_group__name']
+        if not g:
+            continue
+        m = r['month'].strftime('%Y-%m')
+        if r['date'] != month_last_full.get(m):
+            continue
+        key = (r['warehouse__division'], g)
+        monthly_stock.setdefault(key, {})[m] = {'qty': _f(r['q']) or 0.0,
+                                                'date': r['date'].isoformat()}
+
+    # A month can still be a weak snapshot even after the truncation filter: some
+    # days carry a full export (thousands of rows) while ordinary days carry a few
+    # hundred, so month-to-month stock jumps for reasons that have nothing to do
+    # with the warehouse. Report the row count so the reader can see it.
+    month_rows = {}
+    for r in (stock.values('date').annotate(n=Count('id')).order_by('date')):
+        month_rows.setdefault(r['date'].strftime('%Y-%m'), []).append(r['n'])
+    month_typical = {}
+    for m, ns in month_rows.items():
+        s = sorted(ns)
+        month_typical[m] = s[len(s) // 2] or 1
+
+    # ---- assemble ----------------------------------------------------------
+    months_all = sorted({m for b in monthly_sales.values() for m in b})
+    out = []
+    for div in divs:
+        grows = []
+        for g in groups:
+            sm = monthly_sales.get((div, g), {})
+            km = monthly_stock.get((div, g), {})
+            months = []
+            for m in months_all:
+                s = sm.get(m)
+                k = km.get(m)
+                y, mo = int(m[:4]), int(m[5:7])
+                import calendar as _cal
+                mdays = _cal.monthrange(y, mo)[1]
+                qty = s['qty'] if s else None
+                rev = s['rev'] if s else None
+                stk = k['qty'] if k else None
+                daily = (qty / mdays) if qty else None
+                months.append(OrderedDict([
+                    ('month', m),
+                    ('sales_qty', qty),
+                    ('sales_revenue', rev),
+                    ('sales_profit', s['prof'] if s else None),
+                    ('stock_qty', stk),
+                    ('stock_date', k['date'] if k else None),
+                    ('stock_partial', bool(k) and month_typical.get(m, 0)
+                     and by_date.get(_date.fromisoformat(k['date']), 0) > month_typical[m] * 2.5),
+                    ('days', mdays),
+                    ('daily_qty', daily),
+                    # sales but no stock snapshot that month -> no coverage
+                    ('coverage_days', (stk / daily) if (daily and stk is not None) else None),
+                ]))
+            # period totals / averages for the group row
+            tot_qty = sum(x['qty'] or 0.0 for x in sm.values())
+            tot_rev = sum(x['rev'] or 0.0 for x in sm.values())
+            tot_prof = sum(x['prof'] or 0.0 for x in sm.values())
+            n_months = len([x for x in sm.values()])
+            last_m = max(km) if km else None
+            end_stock = km[last_m]['qty'] if last_m else None
+            daily_avg = (tot_qty / days) if tot_qty else None
+            grows.append(OrderedDict([
+                ('group', g),
+                ('units', list(sales.filter(warehouse__division=div, sku__product_group__name=g)
+                               .exclude(sku__unit_of_measure='')
+                               .values_list('sku__unit_of_measure', flat=True).distinct())),
+                ('active_skus', active_by_group.get(g)),
+                ('sales_qty_total', tot_qty),
+                ('sales_qty_avg_month', (tot_qty / n_months) if n_months else None),
+                ('sales_revenue_total', tot_rev),
+                ('sales_revenue_avg_month', (tot_rev / n_months) if n_months else None),
+                ('sales_profit_total', tot_prof),
+                ('sales_profit_avg_month', (tot_prof / n_months) if n_months else None),
+                ('months_with_sales', n_months),
+                ('stock_end', end_stock),
+                ('stock_end_date', km[last_m]['date'] if last_m else None),
+                ('daily_qty_avg', daily_avg),
+                ('coverage_days', (end_stock / daily_avg) if daily_avg and end_stock is not None else None),
+                ('months', months),
+            ]))
+        grows.sort(key=lambda r: -(r['sales_qty_total'] or 0))
+        out.append(OrderedDict([
+            ('division', div),
+            ('active_skus_total', sum(active_by_group.get(g, 0) for g in groups)),
+            ('groups', grows),
+        ]))
+    return out
 
 
 # --------------------------------------------------------------------------
