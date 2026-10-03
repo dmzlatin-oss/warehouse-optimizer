@@ -27,7 +27,7 @@ from collections import OrderedDict
 from datetime import date, timedelta
 
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Sum, Max, Min
+from django.db.models import Count, Sum, Max, Min, Q
 from django.db.models.functions import TruncMonth
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -307,6 +307,10 @@ def dashboard_api(request):
     # --- product groups x divisions ---------------------------------------
     group_grid = _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days)
 
+    # --- product groups opened up (matrix, ABC, sales, stock, coverage) ----
+    group_matrix = _group_matrix_block(sales, stock, cards, tasks_by_div,
+                                       stock_by_sku, groups, days, snap, only_groups)
+
     # --- deterministic rules ----------------------------------------------
     alerts = _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups)
 
@@ -363,6 +367,7 @@ def dashboard_api(request):
         'groups': groups,
         'cards': cards,
         'group_grid': group_grid,
+        'group_matrix': group_matrix,
         'alerts': alerts,
         'trend': trend,
         'clients': clients,
@@ -375,6 +380,148 @@ def dashboard_api(request):
         'understock_x': UNDERSTOCK_X,
         'coverage_ok': list(COVERAGE_OK),
     })
+
+
+# --------------------------------------------------------------------------
+# Product group deep-dive
+# --------------------------------------------------------------------------
+def _group_matrix_block(sales, stock, cards, tasks_by_div, stock_by_sku, groups,
+                        days, snap, only_groups):
+    """One row per product group, with the assortment matrix opened up.
+
+    The headline matrix share ("65% of the assortment is covered") says too
+    little on its own: it hides that one group may be fully covered while another
+    sits at 20%. Everything here is per group:
+
+      * total SKU in the group, split into "in the matrix" (selected=True),
+        "proposed by the algorithm" (auto_selected=True), and the difference
+        between them - the hand-made corrections;
+      * the same counts split by ABC class;
+      * sales over the period and the stock on the last day, in natural units;
+      * coverage in days = closing stock / average daily sales of that group.
+
+    "Average daily sales" is total sales / days in the period, which is the only
+    definition that stays comparable between a 3 and a 24 month window.
+
+    Coverage only means something when stock and sales share a unit. Almost every
+    group does; «Обои» and «Прочее» carry a few stray SKUs in another unit, so
+    the units are reported and a group that mixes them is marked, rather than
+    having its coverage silently add m2 to шт.
+    """
+    from apps.assortment.models import AssortmentResultItem
+    from apps.nomenclature.models import SKU
+    from apps.storage_standards.models import AssortmentStandard
+
+    divs = [c['division'] for c in cards]
+    if not divs or not groups:
+        return []
+
+    # ---- SKU counts per group (matrix / auto / hand corrections) ---------
+    matrix_rows = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        ri = AssortmentResultItem.objects.filter(task=task)
+        if only_groups:
+            ri = ri.filter(sku__product_group__name__in=only_groups)
+        rows = (ri.values('sku__product_group__name')
+                   .annotate(total=Count('id'),
+                             auto=Count('id', filter=Q(auto_selected=True)),
+                             sel=Count('id', filter=Q(selected=True))))
+        for r in rows:
+            g = r['sku__product_group__name']
+            if not g:
+                continue
+            cell = matrix_rows.setdefault(g, {})
+            # result_items holds every SKU the task examined, including those that
+            # ended up with no standard (no sales history) - that is the "total"
+            # the matrix share is a percentage of.
+            cell[div] = {'total': r['total'], 'auto': r['auto'], 'sel': r['sel'],
+                         'added': r['sel'] - r['auto'], 'removed': r['auto'] - r['sel']}
+
+    # ---- ABC split of the matrix, per group ------------------------------
+    abc_rows = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        # values('sku_id') gives plain ids - passing the queryset itself would be
+        # read as a SKU queryset by the relation check.
+        sel_ids = AssortmentResultItem.objects.filter(task=task, selected=True)
+        if only_groups:
+            sel_ids = sel_ids.filter(sku__product_group__name__in=only_groups)
+        sel_ids = sel_ids.values('sku_id')
+        rows = (AssortmentStandard.objects.filter(task=task, sku_id__in=sel_ids)
+                .values('sku__product_group__name', 'abc_div')
+                .annotate(n=Count('id')))
+        for r in rows:
+            g = r['sku__product_group__name']
+            if not g:
+                continue
+            cell = abc_rows.setdefault(g, {})
+            bucket = cell.setdefault(div, {'A': 0, 'B': 0, 'C': 0, 'none': 0})
+            key = (r['abc_div'] or '').strip().upper() or 'none'
+            if key in bucket:
+                bucket[key] += r['n']
+
+    # ---- sales, stock and coverage per group -----------------------------
+    rows_out = []
+    for g in groups:
+        gs = sales.filter(sku__product_group__name=g)
+        gk = stock.filter(sku__product_group__name=g)
+        sales_qty = _f(gs.aggregate(q=Sum('quantity'))['q']) or 0.0
+        sales_rev = _f(gs.aggregate(r=Sum('revenue'))['r']) or 0.0
+        sales_prof = _f(gs.aggregate(p=Sum('gross_profit'))['p']) or 0.0
+        stock_qty = _f(gk.aggregate(q=Sum('stock_quantity'))['q']) or 0.0
+
+        unit_list = list(gs.exclude(sku__unit_of_measure='')
+                         .values_list('sku__unit_of_measure', flat=True).distinct())
+        if not unit_list:
+            unit_list = list(gk.exclude(sku__unit_of_measure='')
+                             .values_list('sku__unit_of_measure', flat=True).distinct())
+        mixed = len(unit_list) > 1
+
+        daily = (sales_qty / days) if sales_qty else None
+        coverage = (stock_qty / daily) if daily else None
+
+        # Distinct SKUs in the group across all divisions. Adding up the
+        # per-division totals would count an SKU once per division that carries
+        # it - «Декорация» would read 4099 instead of ~2300.
+        unique_skus = SKU.objects.filter(product_group__name=g).count()
+
+        per_div = {}
+        for div in divs:
+            m = (matrix_rows.get(g) or {}).get(div)
+            a = (abc_rows.get(g) or {}).get(div) or {'A': 0, 'B': 0, 'C': 0, 'none': 0}
+            per_div[div] = {
+                'total': m['total'] if m else None,
+                'auto': m['auto'] if m else None,
+                'sel': m['sel'] if m else None,
+                'added': m['added'] if m else None,
+                'removed': m['removed'] if m else None,
+                'share': (m['sel'] / m['total']) if (m and m['total']) else None,
+                'abc': {'A': a['A'], 'B': a['B'], 'C': a['C'], 'none': a['none']},
+                'abc_total': a['A'] + a['B'] + a['C'] + a['none'],
+            }
+
+        rows_out.append(OrderedDict([
+            ('group', g),
+            ('unique_skus', unique_skus),
+            ('units', unit_list),
+            ('mixed_units', mixed),
+            ('sales_qty', sales_qty),
+            ('sales_revenue', sales_rev),
+            ('sales_profit', sales_prof),
+            ('stock_qty', stock_qty),
+            ('daily_qty', daily),
+            ('coverage_days', coverage),
+            ('per_division', per_div),
+        ]))
+
+    rows_out.sort(key=lambda r: -sum(
+        (v['sel'] or 0) for v in r['per_division'].values()))
+    return rows_out
 
 
 def _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days):
