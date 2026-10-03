@@ -13,21 +13,19 @@
 <!-- ======== ЗАКРЕПЛЁННАЯ ШАПКА: вкладки + отборы всегда сверху ======== -->
 <div id="sticky-bar" class="sticky top-0 z-30 bg-gray-100 pt-2 pb-2 -mx-2 px-2 shadow-sm">
     <div class="flex items-center justify-between gap-3 flex-wrap">
-        <div class="flex items-center gap-2">
-            <button id="btn-filters" class="px-2 py-1.5 border rounded bg-white hover:bg-gray-50 text-xs"
-                    title="Показать или скрыть отборы">
-                <i class="fas fa-sliders-h mr-1"></i>Отборы
-                <span id="filter-badge" class="ml-1 px-1.5 rounded bg-blue-100 text-blue-800"></span>
-            </button>
-            <div class="flex gap-1">
-                <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
-                <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
-            </div>
+        <div class="flex gap-1">
+            <button id="tab-all" class="px-4 py-2 rounded text-sm font-medium">Все подразделения</button>
+            <button id="tab-div" class="px-4 py-2 rounded text-sm font-medium">Подразделение</button>
         </div>
         <div class="flex items-center gap-2 text-xs">
             <span id="filter-summary-sticky" class="text-gray-500"></span>
             <button id="btn-reset" class="px-2 py-1 border rounded bg-white hover:bg-gray-50" title="Сбросить все отборы">
                 <i class="fas fa-times"></i> Сбросить
+            </button>
+            <button id="btn-filters" class="px-2 py-1.5 border rounded bg-white hover:bg-gray-50"
+                    title="Показать или скрыть отборы">
+                <i class="fas fa-sliders-h mr-1"></i>Отборы
+                <span id="filter-badge" class="ml-1 px-1.5 rounded bg-blue-100 text-blue-800"></span>
             </button>
         </div>
     </div>
@@ -230,8 +228,19 @@
         </div>
     </div>
 
-    <!-- итоги по подразделению -->
-    <div id="div-summary" class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4"></div>
+    <!-- Итоги по подразделению в разрезе номенклатурных групп -->
+    <div class="bg-white rounded-lg shadow mb-4">
+        <div class="px-4 py-2.5 border-b flex items-center justify-between gap-3">
+            <div>
+                <h2 class="font-semibold text-sm">Показатели в разрезе номенклатурных групп</h2>
+                <p class="text-xs text-gray-400 mt-0.5" id="div-group-note"></p>
+            </div>
+            <button id="btn-groups-clear" class="text-xs px-2 py-1 border rounded bg-white hover:bg-gray-50 hidden">
+                <i class="fas fa-times mr-1"></i>Показать все группы
+            </button>
+        </div>
+        <div class="overflow-x-auto" id="div-groups"></div>
+    </div>
 
     <!-- ОДИН график: продажи и остатки по дням + нормативы по месяцам -->
     <div class="bg-white rounded-lg shadow p-4 mb-4">
@@ -273,6 +282,11 @@
                     <option value="new">новинки</option>
                     <option value="over">перезапас (&gt;5× СЗ)</option>
                     <option value="under">недозапас (&lt;0,2× СЗ)</option>
+                </select>
+                <select id="sku-active" class="border rounded px-2 py-1" title="Активный ассортимент по номенклатурному справочнику">
+                    <option value="">без отбора</option>
+                    <option value="1">только активный</option>
+                    <option value="0">только неактивный</option>
                 </select>
             </div>
         </div>
@@ -745,12 +759,14 @@ function divQuery(){
   p.set('period', D2.period);
   if (D2.period === 'custom' && D2.from && D2.to) { p.set('from', D2.from); p.set('to', D2.to); }
   if (D2.division) p.set('division', D2.division);
+  if (D2.groupFocus) p.set('group_focus', D2.groupFocus);
   if (D2.groups) p.set('groups', D2.groups.join(','));
   if (D2.collections) p.set('collections', D2.collections.join(','));
   if (D2.years) p.set('years', D2.years.join(','));
   if (D2.series) p.set('series', D2.series);
   if (D2.channels) p.set('channels', D2.channels.join(','));
   p.set('sku_filter', D2.skuFilter);
+  if (D2.activeSkuSel) p.set('sku_active', D2.activeSkuSel);
   p.set('sort', skuSort.key);
   p.set('dir', skuSort.dir < 0 ? 'desc' : 'asc');
   return p.toString();
@@ -810,7 +826,7 @@ function renderDailyChart(d){
   };
 
   // Turnover is a ratio, not a quantity: written above each month rather than as
-  // another line. Definition: продажи месяца ÷ средние остатки месяца.
+  // another line. Definition: средние остатки месяца ÷ продажи месяца.
   // Both figures are for the SAME month - not the period's sales against one
   // month's balance, which is what produced meaningless numbers before.
   // Turnover of a warehouse: the month's sales divided by the stock it carried on
@@ -826,9 +842,9 @@ function renderDailyChart(d){
     if (day === 1) monthStarts.push({ x: i, label: x.date.slice(0, 7) });
   });
 
-  // The balance is drawn in two parts: the part that belongs to the active
-  // assortment and the part sitting in lines the nomenclature has closed. Closed
-  // positions still take up space, and showing one number hides that.
+  // The balance is drawn in two parts: the active assortment, and the non-active
+  // assortment that still occupies warehouse space. One combined figure hides
+  // the second part, which is exactly the stock nobody is planning around.
   const stockActive = (x) => (unit ? (x.stock_active_by_unit || {})[unit] : null);
   const stockInactive = (x) => (unit ? (x.stock_inactive_by_unit || {})[unit] : null);
 
@@ -838,7 +854,7 @@ function renderDailyChart(d){
     { type:'line', label:`Остаток — активный ассортимент, ${unit||'ед.'}`, data: d.series.map(stockActive),
       borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,.07)', borderWidth:2.2,
       pointRadius:0, stepped:true, fill:true, order:5 },
-    { type:'line', label:`Остаток — закрытые позиции, ${unit||'ед.'}`, data: d.series.map(stockInactive),
+    { type:'line', label:`Остаток — неактивный ассортимент, ${unit||'ед.'}`, data: d.series.map(stockInactive),
       borderColor:'#a855f7', backgroundColor:'rgba(168,85,247,.06)', borderWidth:2,
       borderDash:[5,3], pointRadius:0, stepped:true, fill:true, order:4 },
     { type:'line', label:'Страховой запас', data: step('safety_stock'),
@@ -989,6 +1005,93 @@ const SKU_COLS = [
 ];
 let skuSort = { key:'sales_revenue', dir:-1 };
 
+/** Headline figures per product group: replaces the KPI tiles with something that
+ *  can be scanned and, more usefully, used - clicking a row narrows the article
+ *  list below to that group. */
+function renderGroupTable(d){
+  const rows = d.groups_table || [];
+  const note = document.getElementById('div-group-note');
+  const clearBtn = document.getElementById('btn-groups-clear');
+  const tot = d.summary || {};
+  if (note) {
+    note.textContent = `Продажи, выручка и остаток — итог за ${d.window.start} — ${d.window.end}; `
+      + `остаток на ${d.stock_date || '—'}. Оборачиваемость = остаток ÷ продажи за период. `
+      + `Строка с несколькими единицами помечена «смеш.» — их нельзя складывать.`;
+  }
+  if (clearBtn) clearBtn.classList.toggle('hidden', !D2.groupFocus);
+
+  const cols = [
+    { k:'name',            t:'Группа',                 cls:'text-left' },
+    { k:'sku_total',       t:'SKU',                    cls:'text-right', f:fmtInt },
+    { k:'sku_active',      t:'Активных',               cls:'text-right', f:fmtInt },
+    { k:'in_matrix',       t:'В матрице',              cls:'text-right', f:fmtInt },
+    { k:'is_new',          t:'Новинок',                cls:'text-right', f:fmtInt },
+    { k:'sales_qty',       t:'Продажи',                cls:'text-right', f:fmtInt },
+    { k:'sales_revenue',   t:'Выручка',                cls:'text-right', f:v=>fmtMoney(v)+' ₽' },
+    { k:'stock',           t:'Остаток',                cls:'text-right', f:fmtInt },
+    { k:'stock_active',    t:'в т.ч. активный',        cls:'text-right', f:fmtInt },
+    { k:'safety_stock',    t:'СЗ',                     cls:'text-right', f:fmtInt },
+    { k:'max_stock',       t:'Макс',                   cls:'text-right', f:fmtInt },
+    { k:'turnover',        t:'Оборачиваемость',        cls:'text-right', f:v=>fmt2(v)+'×' },
+    { k:'coverage_days',   t:'Покрытие',               cls:'text-right', f:v=>fmtInt(v)+' дн' },
+  ];
+
+  const cell = (r,c) => {
+    if (c.k === 'name') {
+      const u = r.unit ? ` <span class="text-gray-400">(${esc(r.unit)})</span>` : '';
+      const mix = r.mixed ? ` <span class="text-[10px] px-1 rounded bg-amber-50 text-amber-700">смеш.</span>` : '';
+      const sel = D2.groupFocus === r.name ? ' bg-blue-50' : '';
+      return `<td class="px-2 py-1 text-left${sel}"><button data-group="${esc(r.name)}"
+        class="text-left hover:underline ${D2.groupFocus===r.name?'font-semibold':''}">${esc(r.name)}</button>${u}${mix}</td>`;
+    }
+    if (c.k === 'safety_stock' || c.k === 'max_stock') {
+      return `<td class="px-2 py-1 text-right ${r.has_standards?'':'text-gray-300'}">${
+        r.has_standards ? fmtInt(r[c.k]) : '—'}</td>`;
+    }
+    if (c.k === 'turnover') {
+      return `<td class="px-2 py-1 text-right">${r.turnover==null?'—'
+        : `<span class="${r.turnover>3?'text-green-700 font-medium':'text-amber-700'}">${fmt2(r.turnover)}×</span>`}</td>`;
+    }
+    return `<td class="px-2 py-1 text-right text-gray-700">${c.f(r[c.k])}</td>`;
+  };
+
+  // Total row: sums the columns that add up, and leaves the ratio columns alone -
+  // a turnover total is not the turnover of the division, only its stocks summed
+  // against its sales.
+  const SUM = {sku_total:1, sku_active:1, in_matrix:1, is_new:1, sales_qty:1,
+               sales_revenue:1, stock:1, stock_active:1, safety_stock:1, max_stock:1};
+  const T = {};
+  rows.forEach(r => Object.keys(SUM).forEach(k => { T[k] = (T[k]||0) + (r[k]||0); }));
+  const sumRow = (label) => '<tr class="bg-gray-50 border-t font-semibold">' + cols.map(c => {
+    if (c.k === 'name') return `<td class="px-2 py-1.5 text-left">${label}</td>`;
+    if (SUM[c.k]) return `<td class="px-2 py-1.5 text-right text-gray-700">${c.f(T[c.k])}</td>`;
+    if (c.k === 'turnover')
+      return `<td class="px-2 py-1.5 text-right text-gray-400" title="сумма остатков ÷ сумма продаж">${
+        T.sales_qty ? fmt2(T.stock/T.sales_qty)+'×' : '—'}</td>`;
+    if (c.k === 'coverage_days') return '<td class="px-2 py-1.5"></td>';
+    return '<td class="px-2 py-1.5"></td>';
+  }).join('') + '</tr>';
+
+  let html = '<table class="min-w-full text-xs"><thead><tr class="border-b text-gray-500">'
+    + cols.map(c=>`<th class="px-2 py-1.5 ${c.cls} font-medium">${c.t}</th>`).join('')
+    + '</tr></thead><tbody>'
+    + rows.map(r=>`<tr class="border-b hover:bg-blue-50/40 cursor-pointer" data-group="${esc(r.name)}">`
+        + cols.map(c=>cell(r,c)).join('') + '</tr>').join('')
+    + sumRow('Итого по ' + rows.length + ' группам')
+    + '</tbody></table>';
+
+  if (!rows.length) html = '<div class="px-4 py-6 text-center text-xs text-gray-400">Нет данных</div>';
+  const root = document.getElementById('div-groups');
+  root.innerHTML = html;
+  root.querySelectorAll('[data-group]').forEach(tr => {
+    tr.onclick = () => {
+      const g = tr.dataset.group;
+      D2.groupFocus = (D2.groupFocus === g) ? null : g;
+      loadDivision();
+    };
+  });
+}
+
 function renderSkuTable(d){
   const el = document.getElementById('sku-table');
   // Filtering and sorting happen on the server: the response carries one
@@ -1015,13 +1118,13 @@ function renderSkuTable(d){
           + ` чтобы увидеть остальные; всего позиций ${fmtInt(d.sku_total)})</span>` : '')
     + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
-    + `<br><b>Оборачиваемость</b> = продажи за период ÷ остаток на конец.`
+    + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ продажи за период.`
     + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
 
     + `<br><b>Активный</b> — статус в номенклатурном справочнике. Расчёт охватывает и неактивные`
     + ` позиции: ${fmtInt((d.skus||[]).filter(r=>!r.is_active).length)} из ${fmtInt(d.sku_total)}`
     + ` неактивны, часть из них всё ещё лежит на складе.`
-    + `<br><b>Без нормативов</b> — позиции, которым расчёт не присвоил норматив (обычно нет истории продаж).`;
+    + `<br><b>Без нормативов</b> — колонка остаётся пустой: расчёт не присвоил позиции норматив.`;
   const cell = (r, c) => {
     let v;
     if (c.key === 'in_matrix')      v = r.in_matrix ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
@@ -1076,7 +1179,7 @@ async function loadDivision(){
   DIV = await res.json();
   const d = DIV;
   renderDivPeriods(d);
-  renderDivSummary(d);
+  renderGroupTable(d);
   renderDailyChart(d);
   renderDivClients(d);
   renderSkuTable(d);
@@ -1130,6 +1233,8 @@ document.getElementById('btn-filters').onclick = () => {
   const collapsed = slot.classList.toggle('hidden');
   try { localStorage.setItem('dash_filters_collapsed', collapsed ? '1' : '0'); } catch (e) {}
 };
+document.getElementById('btn-groups-clear').onclick = () => { D2.groupFocus = null; loadDivision(); };
+
 document.getElementById('tab-all').onclick = () => showTab('all');
 document.getElementById('tab-div').onclick = () => showTab('div');
 document.getElementById('div-select').onchange = e => { D2.division = e.target.value; loadDivision(); };

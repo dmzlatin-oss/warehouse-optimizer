@@ -1314,6 +1314,65 @@ def _monthly_standards(division, months, only_groups):
     return out
 
 
+def _group_table(rows, primary_unit, days, window_end):
+    """The headline figures of the division tab, broken down by product group.
+
+    Replaces the row of KPI tiles with something that reads the same way as the rest
+    of the dashboard: the same measures, one row per nomenclature group, clickable
+    to narrow the article list to that group.
+
+    Turnover per group follows the chart and the article list - stock divided by the
+    sales it carried. Where a group trades in more than one unit the row is marked
+    mixed and only its own unit is totalled, because adding m2 to pieces produces a
+    number with no meaning.
+    """
+    groups = OrderedDict()
+    for r in rows:
+        g = r.get('group') or '(без группы)'
+        b = groups.setdefault(g, {
+            'name': g, 'units': set(), 'sku_total': 0, 'sku_active': 0,
+            'sales_qty': 0.0, 'sales_revenue': 0.0, 'stock': 0.0,
+            'stock_active': 0.0, 'safety_stock': 0.0, 'max_stock': 0.0,
+            'has_standards': False, 'in_matrix': 0, 'is_new': 0,
+        })
+        b['sku_total'] += 1
+        b['in_matrix'] += 1 if r.get('in_matrix') else 0
+        b['is_new'] += 1 if r.get('is_new') else 0
+        if r.get('is_active'):
+            b['sku_active'] += 1
+        if r.get('has_standards'):
+            b['has_standards'] = True
+        u = r.get('uom') or ''
+        if u:
+            b['units'].add(u)
+        b['sales_qty'] += _f(r.get('sales_qty')) or 0.0
+        b['sales_revenue'] += _f(r.get('sales_revenue')) or 0.0
+        b['stock'] += _f(r.get('stock')) or 0.0
+        if r.get('is_active'):
+            b['stock_active'] += _f(r.get('stock')) or 0.0
+        b['safety_stock'] += _f(r.get('safety_stock')) or 0.0
+        b['max_stock'] += _f(r.get('max_stock')) or 0.0
+
+    out = []
+    for b in sorted(groups.values(), key=lambda x: -x['sales_revenue']):
+        units = sorted(b['units'])
+        b['mixed'] = len(units) > 1
+        b['unit'] = (primary_unit if (not b['mixed'] and primary_unit in units)
+                     else (units[0] if units else primary_unit))
+        b['units_list'] = units
+        b['turnover'] = ((b['stock'] / b['sales_qty'])
+                         if (b['sales_qty'] and b['stock'] >= 1) else None)
+        if b['turnover'] is not None and b['turnover'] > 60:
+            b['turnover'] = None
+        daily = (b['sales_qty'] / days) if (b['sales_qty'] and days) else None
+        b['coverage_days'] = ((b['stock'] / daily) if (daily and b['stock']) else None)
+        out.append(OrderedDict([(k, b[k]) for k in (
+            'name', 'unit', 'mixed', 'units_list', 'sku_total', 'sku_active', 'in_matrix',
+            'is_new', 'has_standards', 'sales_qty', 'sales_revenue', 'stock',
+            'stock_active', 'safety_stock', 'max_stock', 'turnover', 'coverage_days')]))
+    return out
+
+
 def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=None):
     """Every SKU of the selection with its standards, stock and sales.
 
@@ -1386,9 +1445,11 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
         # and dividing by a near-empty balance explodes (2 units left against
         # 4239 sold gives 2119x, which says the article is gone).
         coverage = (qty / (sold / days)) if sold > 0 else None
+        # Same definition as the chart, with the window standing in for the month:
+        # average stock over the period divided by the sales of that period.
         turnover = (qty / sold) if (sold > 0 and qty >= 1) else None
-        if turnover is not None and turnover > 50:
-            turnover = None        # no useful information, the stock column says it
+        if turnover is not None and turnover > 60:
+            turnover = None        # position is gone, not selling fast
         rows.append(OrderedDict([
             ('sku_id', sku_id),
             ('in_matrix', sku_id in selected),
@@ -1558,7 +1619,15 @@ def division_api(request):
         daily = (row['sales_qty'] / row['days']) if row['sales_qty'] else None
         row['coverage_days'] = ((avg_stock / daily)
                                 if (daily and avg_stock is not None) else None)
-        row['turnover'] = ((row['sales_qty'] / avg_stock)
+        # Definition from the brief: средние остатки месяца ÷ продажи месяца.
+        #
+        # Note what this is and is not. days/coverage is algebraically the same
+        # number (avg_stock / (sales/days) / days -> avg_stock/sales), so the
+        # earlier "turnover" already WAS this ratio - relabelling it changed no
+        # mathematics. What was genuinely wrong is the table below, which divided
+        # a closing balance by twelve months of sales and so produced figures
+        # twelve times too small and dependent on the length of the filter.
+        row['turnover'] = ((avg_stock / row['sales_qty'])
                            if (row['sales_qty'] and avg_stock) else None)
 
     # The UI shows 400 articles at a time and filters client-side, so the whole
@@ -1571,6 +1640,27 @@ def division_api(request):
     # client-side would quietly hide rows, so the choice is applied to the full set
     # and only the result is cut down for display.
     which = (request.GET.get('sku_filter') or 'all').strip()
+    # Active assortment is a separate axis from the rule filters above: it narrows
+    # the same full set by a nomenclature attribute, and combines with whichever
+    # rule is chosen rather than replacing it.
+    # Snapshot before the article-level selectors narrow the set: the group table
+    # sits above those selectors and must keep adding up to the headline figures.
+    rows_by_group_src = list(skus_all)
+
+    # Clicking a group row narrows the article list to that group. Applied here, on
+    # the full set, for the same reason as every other filter: the response carries
+    # one page, so narrowing it in the browser would filter the page and present it
+    # as the group.
+    group_focus = (request.GET.get('group_focus') or '').strip()
+    if group_focus:
+        skus_all = [r for r in skus_all if (r.get('group') or '(без группы)') == group_focus]
+
+    active_sel = (request.GET.get('sku_active') or '').strip()
+    if active_sel == '1':
+        skus_all = [r for r in skus_all if r['is_active']]
+    elif active_sel == '0':
+        skus_all = [r for r in skus_all if not r['is_active']]
+
     if which == 'matrix':
         picked = [r for r in skus_all if r['in_matrix']]
     elif which == 'edited':
@@ -1665,6 +1755,7 @@ def division_api(request):
         'skus': skus,
         'sku_total': len(skus_all),
         'sku_shown': len(skus),
+        'groups_table': _group_table(rows_by_group_src, primary_unit, days or 1, end),
         'sku_filter_applied': which,
         'sku_filtered_total': len(picked),
         'summary': {
