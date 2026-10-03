@@ -259,19 +259,26 @@ def dashboard_api(request):
     sales = (SalesHistory.objects.filter(date__gte=start, date__lte=end)
              .filter(warehouse__division__in=divisions)
              .filter(sku__product_group__name__in=groups))
-    stock = (StockLevel.objects.filter(date=snap, warehouse__division__in=divisions)
-             .filter(sku__product_group__name__in=groups))
+    # Stock figures are balances carried forward, not the rows of one date, so the
+    # shared period-level map is built that way too.
+    # Two shapes from one pass: scoped by (division, group, sku) for the group
+    # breakdowns, and a flat sku_id map for the attention rules and the drill-down.
+    carried_scoped = _carried_balance(snap, divisions, groups)
+    stock_by_sku = {sku: v for (_dv, _g, sku), v in carried_scoped.items()}
 
     # --- per division ------------------------------------------------------
     cards, tasks_by_div = [], {}
     for div in divisions:
         dsales = sales.filter(warehouse__division=div)
-        dstock = stock.filter(warehouse__division=div)
-
         qty_by_unit = _unit_totals(
             dsales.values('sku__unit_of_measure').annotate(q=Sum('quantity')).order_by('-q').values_list('sku__unit_of_measure', 'q'))
-        stock_by_unit = _unit_totals(
-            dstock.values('sku__unit_of_measure').annotate(q=Sum('stock_quantity')).values_list('sku__unit_of_measure', 'q'))
+        # Stock per unit comes from the carried balance, split by unit so that m2
+        # and шт stay apart.
+        held = {}
+        for (dv, _g, _sku), (q, uom) in carried_scoped.items():
+            if dv == div:
+                held[uom or '(без ед.)'] = held.get(uom or '(без ед.)', 0.0) + (q or 0.0)
+        stock_by_unit = OrderedDict(sorted(held.items(), key=lambda kv: -kv[1]))
 
         agg = dsales.aggregate(rev=Sum('revenue'), prof=Sum('gross_profit'), qty=Sum('quantity'), n=Count('id'))
         total_qty = sum(qty_by_unit.values())
@@ -334,29 +341,29 @@ def dashboard_api(request):
         ]))
 
     # --- stock vs standards, per SKU (needed by the rules and the group grid)
-    stock_by_sku = {}
-    if snap:
-        for sku_id, q, u in stock.values_list('sku_id', 'stock_quantity', 'sku__unit_of_measure'):
-            stock_by_sku[sku_id] = (_f(q) or 0.0, u)
+
 
     # --- product groups x divisions ---------------------------------------
-    group_grid = _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days)
+    group_grid = _group_grid(sales, carried_scoped, cards, tasks_by_div, stock_by_sku,
+                             groups, days)
 
     # --- product groups opened up (matrix, ABC, sales, stock, coverage) ----
-    group_matrix = _group_matrix_block(sales, stock, cards, tasks_by_div,
+    group_matrix = _group_matrix_block(sales, carried_scoped, cards, tasks_by_div,
                                        stock_by_sku, groups, days, snap, only_groups)
 
     # --- divisions -> groups -> months --------------------------------------
     # `stock` is pinned to the period-end snapshot; the monthly breakdown needs
     # every snapshot in the window, so it gets its own queryset.
-    stock_range = (StockLevel.objects.filter(date__gte=start, date__lte=end)
+    # The monthly breakdown keeps the raw rows: carry-forward is applied per month
+    # end inside the block, where each month is a separate cutoff.
+    stock_range = (StockLevel.objects.filter(date__lte=end)
                    .filter(warehouse__division__in=divisions)
                    .filter(sku__product_group__name__in=groups))
     group_months = _group_month_block(sales, stock_range, cards, tasks_by_div, groups,
                                       days, end, snap, only_groups)
 
     # --- deterministic rules ----------------------------------------------
-    alerts = _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups)
+    alerts = _alerts(sales, stock_by_sku, cards, tasks_by_div, stock_by_sku, snap, only_groups)
 
     # --- monthly trend ----------------------------------------------------
     trend = {}
@@ -429,6 +436,36 @@ def dashboard_api(request):
 
 # --------------------------------------------------------------------------
 # Product group breakdown: divisions -> groups -> months
+def _carried_balance(snap, divisions, groups):
+    """Balance per SKU at the cutoff, carrying the last upload forward.
+
+    The warehouse writes a stock row only when a balance changed, so a month with
+    no uploads for a SKU means "unchanged", not "zero". Every stock figure in the
+    dashboard is therefore:
+
+        balance(sku, T) = stock_quantity of the newest row for that SKU with date <= T
+
+    Without this, 2025-12-31 reports no rows at all and the dashboard shows a
+    warehouse as nearly empty while it actually holds ~137k.
+    """
+    from apps.stock.models import StockLevel
+
+    qs = StockLevel.objects.filter(date__lte=snap).filter(warehouse__division__in=divisions)
+    latest = {}
+    for sku_id, div, g, uom, q in (qs.values_list('sku_id', 'warehouse__division',
+                                                  'sku__product_group__name',
+                                                  'sku__unit_of_measure', 'stock_quantity')
+                                   .order_by('sku_id', 'date')):
+        if groups and g not in groups:
+            continue
+        # rows are ordered by sku then date, so the final write for a SKU is the
+        # newest upload at or before the cutoff - its balance in force
+        latest[(div, g, sku_id)] = (_f(q) or 0.0, uom)
+    return latest
+
+
+# --------------------------------------------------------------------------
+# Product group breakdown: divisions -> groups -> months
 # --------------------------------------------------------------------------
 def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, snap,
                        only_groups):
@@ -451,7 +488,8 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
     period sales / days in the period. On a month row it is that month's sales /
     that month's length, so the two are directly comparable.
     """
-    from datetime import date as _date
+    import calendar as _cal
+    import datetime
 
     from apps.assortment.models import AssortmentResultItem
     from apps.nomenclature.models import SKU
@@ -489,6 +527,34 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
             if key in b:
                 b[key] += r['n']
 
+    # ---- standards per group ----------------------------------------------
+    # Safety stock, reorder point, maximum stock and the new-product count for the
+    # group. Group level only: these come from one optimisation run, and there is
+    # no per-month record of them. Quantities are summed per unit of measure, so a
+    # group measured in m2 never adds pieces to it.
+    std_by_group = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        qs = AssortmentStandard.objects.filter(task=task)
+        if only_groups:
+            qs = qs.filter(sku__product_group__name__in=only_groups)
+        for r in (qs.values('sku__product_group__name', 'sku__unit_of_measure')
+                  .annotate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
+                            mx=Sum('max_stock'), new=Count('id', filter=Q(is_new=True)),
+                            n=Count('id'))):
+            g = r['sku__product_group__name']
+            if not g:
+                continue
+            cell = std_by_group.setdefault(g, {}).setdefault(div, {
+                'ss': {}, 'rop': {}, 'mx': {}, 'new': 0, 'n': 0})
+            u = r['sku__unit_of_measure'] or '(без ед.)'
+            for key, col in (('ss', 'ss'), ('rop', 'rop'), ('mx', 'mx')):
+                cell[key][u] = cell[key].get(u, 0.0) + (_f(r[col]) or 0.0)
+            cell['new'] += r['new']
+            cell['n'] += r['n']
+
     # ---- monthly sales -----------------------------------------------------
     monthly_sales = {}
     rows = (sales.values('warehouse__division', 'sku__product_group__name')
@@ -506,58 +572,83 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
             'prof': _f(r['prof']) or 0.0,
         }
 
-    # ---- stock at the end of each month ------------------------------------
-    # "End of month" must not be a day when the warehouse export broke off. Real
-    # snapshots in these files run several hundred rows; some days carry 1-7 rows
-    # (a truncated upload), and picking the literal last day reported 7 SKU where
-    # the month actually had 584 - a phantom drop in stock.
+    # Months present in the window, newest first - the order the report is read in.
+    months_all = sorted({m for b in monthly_sales.values() for m in b}, reverse=True)
+
+    # ---- stock at the end of each month, carried forward --------------------
+    # The warehouse exports a row only when something changed. A SKU with no
+    # upload on the last day of the month is NOT at zero - its balance is the
+    # last value that was ever loaded, and that balance holds until the next
+    # upload. Reading only the rows of the last day therefore reported a
+    # warehouse as nearly empty (2025-12-31 has no rows at all; 2026-05-31 has
+    # two) while it actually held ~140k.
     #
-    # So: take the last day of the month whose row count is at least 40% of that
-    # month's median day. The date used is reported next to the figure so the
-    # reader can see which balance was taken.
-    daily = (stock.values('date').annotate(n=Count('id')).order_by('date'))
-    by_date = {r['date']: r['n'] for r in daily}
-    by_month = {}
-    for d, n in by_date.items():
-        by_month.setdefault(d.strftime('%Y-%m'), []).append((d, n))
+    # So for every month end: take the last value per SKU on or before that day.
+    # The date shown next to the figure is the oldest upload still in force, so a
+    # balance built from stale rows is visible rather than silently trusted.
+    month_ends = []
+    if months_all:
+        for m in months_all:
+            y, mo = int(m[:4]), int(m[5:7])
+            month_ends.append((m, datetime.date(y, mo, _cal.monthrange(y, mo)[1])))
 
-    month_last_full = {}
-    for m, entries in by_month.items():
-        counts = sorted(n for _, n in entries)
-        median = counts[len(counts) // 2] or 1
-        floor = max(1, int(median * 0.4))
-        full = sorted([e for e in entries if e[1] >= floor], key=lambda e: e[0])
-        month_last_full[m] = full[-1][0] if full else max(entries)[0]
-
-    monthly_stock = {}
-    for r in (stock.values('warehouse__division', 'sku__product_group__name', 'date')
-              .annotate(month=TruncMonth('date'), q=Sum('stock_quantity'))
-              .order_by('month')):
-        g = r['sku__product_group__name']
+    # Keep every row, then answer "balance at date D" by taking the newest row
+    # with date <= D per SKU.
+    #
+    # Keeping only the globally-latest row per SKU does not work: 974 SKUs were
+    # re-uploaded on 2026-06-30, and that single row would replace their May
+    # balance, so a query for 2026-05-31 would find nothing and report zero.
+    rows_by_sku = {}
+    for r in (stock.values_list('warehouse__division', 'sku__product_group__name',
+                                'sku_id', 'date', 'stock_quantity')
+              .order_by('sku_id', 'date')):
+        g = r[1]
         if not g:
             continue
-        m = r['month'].strftime('%Y-%m')
-        if r['date'] != month_last_full.get(m):
-            continue
-        key = (r['warehouse__division'], g)
-        monthly_stock.setdefault(key, {})[m] = {'qty': _f(r['q']) or 0.0,
-                                                'date': r['date'].isoformat()}
+        rows_by_sku.setdefault((r[0], g, r[2]), []).append((r[3], r[4]))
 
-    # A month can still be a weak snapshot even after the truncation filter: some
-    # days carry a full export (thousands of rows) while ordinary days carry a few
-    # hundred, so month-to-month stock jumps for reasons that have nothing to do
-    # with the warehouse. Report the row count so the reader can see it.
-    month_rows = {}
-    for r in (stock.values('date').annotate(n=Count('id')).order_by('date')):
-        month_rows.setdefault(r['date'].strftime('%Y-%m'), []).append(r['n'])
-    month_typical = {}
-    for m, ns in month_rows.items():
-        s = sorted(ns)
-        month_typical[m] = s[len(s) // 2] or 1
+    def _balance_on(when):
+        """Balance per division and group at `when`, carrying the last upload forward.
+
+        Reports how stale that balance is: the median and the worst lag of the
+        uploads still in force. A group whose oldest carried row is a year old is
+        not a measured balance, and the caller marks it.
+        """
+        out = {}
+        for (div, g, _sku), rows in rows_by_sku.items():
+            # rows are date-ordered, so the answer is the last one at or before D
+            hit = None
+            for d, q in rows:
+                if d <= when:
+                    hit = (d, q)
+                else:
+                    break
+            if hit is None:
+                continue
+            cell = out.setdefault((div, g), {'qty': 0.0, 'lags': [], 'n': 0})
+            cell['qty'] += _f(hit[1]) or 0.0
+            cell['lags'].append((when - hit[0]).days)
+            cell['n'] += 1
+        for cell in out.values():
+            lags = sorted(cell['lags'])
+            n = len(lags)
+            cell['median_lag'] = lags[n // 2] if n else 0
+            cell['max_lag'] = lags[-1] if n else 0
+            del cell['lags']
+        return out
+
+    monthly_stock = {}
+    for m, eom in month_ends:
+        for (div, g), cell in _balance_on(eom).items():
+            monthly_stock.setdefault((div, g), {})[m] = {
+                'qty': cell['qty'],
+                'date': eom.isoformat(),
+                'sku_count': cell['n'],
+                'median_lag': cell['median_lag'],
+                'max_lag': cell['max_lag'],
+            }
 
     # ---- assemble ----------------------------------------------------------
-    # newest first, the way a stock report is normally read
-    months_all = sorted({m for b in monthly_sales.values() for m in b}, reverse=True)
     out = []
     for div in divs:
         grows = []
@@ -581,8 +672,13 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
                     ('sales_profit', s['prof'] if s else None),
                     ('stock_qty', stk),
                     ('stock_date', k['date'] if k else None),
-                    ('stock_partial', bool(k) and month_typical.get(m, 0)
-                     and by_date.get(_date.fromisoformat(k['date']), 0) > month_typical[m] * 2.5),
+                    # Flag on the median lag, not the worst one: with ~1200 SKUs a
+                    # single dormant article would otherwise mark the whole group.
+                    # Past ~90 days the typical balance in force is no longer a
+                    # measurement of the month end, only of the last upload.
+                    ('stock_stale', bool(k) and (k.get('median_lag') or 0) > 90),
+                    ('stock_sku_count', k.get('sku_count') if k else None),
+                    ('stock_median_lag', k.get('median_lag') if k else None),
                     ('days', mdays),
                     # Daily rate of THIS month, kept for reference. Coverage below
                     # does not use it - see avg_daily_period.
@@ -616,6 +712,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
                                .values_list('sku__unit_of_measure', flat=True).distinct())),
                 ('active_skus', active_by_group.get(g)),
                 ('matrix_abc', matrix_abc.get(g, {}).get(div)),
+                ('safety_stock', std_by_group.get(g, {}).get(div)),
                 ('sales_qty_total', tot_qty),
                 ('sales_revenue_total', tot_rev),
                 ('sales_profit_total', tot_prof),
@@ -725,17 +822,17 @@ def _group_matrix_block(sales, stock, cards, tasks_by_div, stock_by_sku, groups,
     rows_out = []
     for g in groups:
         gs = sales.filter(sku__product_group__name=g)
-        gk = stock.filter(sku__product_group__name=g)
         sales_qty = _f(gs.aggregate(q=Sum('quantity'))['q']) or 0.0
         sales_rev = _f(gs.aggregate(r=Sum('revenue'))['r']) or 0.0
         sales_prof = _f(gs.aggregate(p=Sum('gross_profit'))['p']) or 0.0
-        stock_qty = _f(gk.aggregate(q=Sum('stock_quantity'))['q']) or 0.0
+        held = [q for (_dv, gg, _sku), (q, _u) in stock.items() if gg == g]
+        stock_qty = sum(held)
 
         unit_list = list(gs.exclude(sku__unit_of_measure='')
                          .values_list('sku__unit_of_measure', flat=True).distinct())
         if not unit_list:
-            unit_list = list(gk.exclude(sku__unit_of_measure='')
-                             .values_list('sku__unit_of_measure', flat=True).distinct())
+            unit_list = sorted({u for (_dv, gg, _sku), (_q, u) in stock.items()
+                                if gg == g and u})
         mixed = len(unit_list) > 1
 
         daily = (sales_qty / days) if sales_qty else None
@@ -794,11 +891,11 @@ def _group_grid(sales, stock, cards, tasks_by_div, stock_by_sku, groups, days):
     rows = []
     for g in groups:
         gs = sales.filter(sku__product_group__name=g)
-        gk = stock.filter(sku__product_group__name=g)
         cell = {'group': g, 'sales': {}, 'stock': {}, 'std': {}, 'flags': {}}
         for div in divs:
             qty = _f(gs.filter(warehouse__division=div).aggregate(q=Sum('quantity'))['q']) or 0.0
-            stk = _f(gk.filter(warehouse__division=div).aggregate(q=Sum('stock_quantity'))['q']) or 0.0
+            stk = sum(q for (dv, gg, _sku), (q, _u) in stock.items()
+                      if gg == g and dv == div)
             daily = qty / days if qty else None
             cell['sales'][div] = qty
             cell['stock'][div] = stk

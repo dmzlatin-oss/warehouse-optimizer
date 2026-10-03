@@ -172,6 +172,10 @@
 
     <div class="px-4 py-2 border-t text-xs text-gray-400">
         <b>Продажи, выручка, прибыль</b> — итог за весь выбранный период; на строке месяца — итог этого месяца.<br>
+        <b>Запас</b> считается переносом: склад присылает позицию, только когда баланс изменился,
+        поэтому берётся последнее загруженное значение на конец месяца, а не сумма строк этого дня.
+        Рядом указано, сколько позиций легло в расчёт. <b>⚠</b> — типичная позиция старше 90 дней:
+        тогда это баланс на дату последней загрузки, а не измерение на конец месяца.<br>
         <b>Активный ассортимент</b> — SKU группы со статусом «активен» в номенклатурном справочнике
         на сегодня. Помесячной истории нет, поэтому на строках месяцев пусто.<br>
         <b>Покрытие</b> = запас на конец строки ÷ средние продажи в день за весь период.
@@ -182,6 +186,9 @@
         совпадает с запасом на конец периода.<br>
         <b>Матрица A / B / C</b> — число SKU группы в матрице по классам ABC, с учётом ручных
         правок. Только по группе за период: помесячной истории матрицы не существует.<br>
+        <b>Новинок</b> — SKU группы, отмеченных как новинки в этом расчёте, из общего числа SKU группы.<br>
+        <b>Нормативы: СЗ / ТЗ / Макс</b> — страховой запас, точка заказа и максимальный запас
+        по группе с единицей измерения. Это результат одного расчёта, поэтому помесячной истории нет.<br>
         <b>⚠</b> у даты остатка — день выгрузки заметно полнее обычного: скачок может отражать полноту выгрузки, а не сам склад.
     </div>
 </div>
@@ -678,8 +685,30 @@ function renderGroupMatrix(d){
     { label: 'Активный ассортимент', cls: 'text-right' },
     { label: 'Матрица: A / B / C', cls: 'text-right' },
     { label: 'Запас',              cls: 'text-right' },
+    { label: 'Новинок',            cls: 'text-right' },
+    { label: 'Нормативы: СЗ / ТЗ / Макс', cls: 'text-right' },
     { label: 'Покрытие',           cls: 'text-right' },
   ];
+
+  // Safety stock, reorder point and maximum stock, one cell per unit. These come
+  // from a single optimisation run, so they exist for the group as a whole and
+  // are not repeated on the month rows.
+  const stdCell = s => {
+    if (!s) return '<span class="text-gray-300">—</span>';
+    const perUnit = (d) => Object.keys(d || {}).sort()
+      .map(u => `${esc(u)}: ${fmtInt(d[u])}`).join(' · ');
+    const one = (d) => perUnit(d);
+    if (!one(s.ss) && !one(s.rop) && !one(s.mx))
+      return '<span class="text-gray-300">—</span>';
+    return `<span class="whitespace-nowrap block">СЗ ${one(s.ss)}</span>`
+      + `<span class="whitespace-nowrap block text-gray-500">ТЗ ${one(s.rop)}</span>`
+      + `<span class="whitespace-nowrap block text-gray-500">Макс ${one(s.mx)}</span>`;
+  };
+  const newCell = s => {
+    if (!s || !s.n) return '<span class="text-gray-300">—</span>';
+    return `<span class="font-medium">${fmtInt(s.new)}</span>`
+      + `<span class="block text-[10px] text-gray-400">из ${fmtInt(s.n)} SKU</span>`;
+  };
   // A / B / C counts of the SKUs that are in the matrix, for the group as a whole
   const abcCell = v => {
     if (!v) return '<span class="text-gray-300">—</span>';
@@ -733,6 +762,8 @@ function renderGroupMatrix(d){
         ${td(D(g.active_skus), 'text-right')}
         ${td(abcCell(g.matrix_abc), 'text-right')}
         ${td(stockCell(g.stock_end, g.stock_end_date), 'text-right')}
+        ${td(newCell(g.safety_stock), 'text-right')}
+        ${td(stdCell(g.safety_stock), 'text-right')}
         ${td(covCell(g.coverage_days), 'text-right')}
       </tr>`;
 
@@ -740,9 +771,9 @@ function renderGroupMatrix(d){
       // Month rows: same columns, deeper indent. No separate table, so every
       // figure sits under its own heading.
       g.months.forEach(m => {
-        const partial = m.stock_partial
+        const partial = m.stock_stale
           ? ' <i class="fas fa-exclamation-triangle text-amber-500 text-[10px]"'
-            + ' title="выгрузка остатков за этот день заметно полнее обычного — скачок может отражать полноту выгрузки, а не сам склад"></i>'
+            + ' title="остаток перенесён с последней выгрузки более 90 дней назад — это баланс на дату последней загрузки, а не измерение на конец месяца"></i>'
           : '';
         const year = m.month.slice(0, 4), mon = m.month.slice(5);
         const names = ['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
@@ -755,6 +786,8 @@ function renderGroupMatrix(d){
           ${td('<span class="text-gray-300">—</span>', 'text-right')}
           ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
           ${td(stockCell(m.stock_qty, m.stock_date) + partial, 'text-right')}
+          ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
+          ${td('<span class="text-gray-300" title="нормативы считаются один раз на период">—</span>', 'text-right')}
           ${td(covCell(m.coverage_days), 'text-right')}
         </tr>`;
       });
