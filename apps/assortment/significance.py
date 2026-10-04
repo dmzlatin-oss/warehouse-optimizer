@@ -1,56 +1,58 @@
-"""Parallel core-significance sweep for the assortment matrix.
+"""Core significance of the assortment matrix.
 
-What this is for
-----------------
-The existing calculation answers one question: which articles are needed to cover
-the target share of demand, at one target. The reader needs a second answer: of the
-articles in that matrix, which are the CORE - the ones carrying demand on their own -
-and which are interchangeable, present only to close the last few points.
+What the field means
+--------------------
+The calculation answers one question: which articles are needed to cover the target
+share of demand, at one target. The reader needs a second answer: of those, which are
+the CORE - carrying demand on their own - and which are interchangeable, present only
+to close the last few points of coverage.
 
-Method: re-run the same CP-SAT model at twelve targets, 95 down to 40 in steps of 5,
-and record for each article the LOWEST target at which it enters the matrix.
+The measure is the LOWEST target at which an article is still in the matrix. Re-run the
+same CP-SAT model at twelve targets, 40 to 95, and record where each article first
+becomes unnecessary:
 
-    enters at 40%  -> core, carries its own demand, green
-    enters at 95%  -> interchangeable, only closes the gap, red
+    present down to 40%  -> core, the solver needs it early and by itself   -> green
+    only present at 95%  -> interchangeable, needed only to close the gap  -> red
 
-Lower number = more important. A LOW entry target can only happen if the article
-covers a substantial slice of demand by itself; reaching a high target requires many
-articles together, so each one contributes little and can be swapped out.
+Lower entry means more important. A low threshold can only happen if the article
+covers a substantial slice of demand by itself; reaching a high threshold needs many
+articles together, so each contributes little and any of them could be swapped.
 
-Isolation
----------
-This runs as its own Celery task and writes only the two core_significance fields.
-`selected`, `auto_selected`, the ABC split, the standards - none of it is touched.
-The sweep reuses the same `_cpsat_solve` and the same order/sku inputs the main
-calculation builds, so the two runs are comparable; if the main calculation re-runs,
-this one must be re-run too, which is why the buttons are separate.
+Note that an article appearing in a single-SKU order is NOT automatically in the
+matrix - that depends on the rest of the order and on the total value the article
+carries elsewhere. Measured on the distribution channels, articles with only one or
+two single-SKU orders reach the matrix about a third of the time.
+
+How it is produced
+------------------
+`compute_significance` runs inside the main calculation, on the order data the task
+has already built, so the twelve passes add no queries and no second walk over the
+sales rows. It is deliberately fed the same inputs the calculation used - same
+channels, same grouping by business line, same exclusion of inactive and discontinued
+articles, same criterion weighting - so the thresholds describe the matrix that was
+actually produced rather than a different one.
+
+The targets are walked ASCENDING and the entry kept as a minimum. Walking them
+downwards made the 95% pass claim every article first and left all lower targets at
+zero, which is a flat, meaningless field.
 """
 from __future__ import annotations
 
 import logging
-from collections import OrderedDict, defaultdict
-
-from celery import shared_task
-from django.utils import timezone
+from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
-# Twelve passes, 40 up to 95.
-#
-# The ORDER matters and was the reason the first run came back flat: with targets
-# walked downwards and entry.setdefault() keeping the first pass that included an
-# article, the 95% pass ran first and claimed all 2403 articles, leaving every lower
-# target at zero. Lowering the target makes the matrix SMALLER, so an article's true
-# threshold is the SMALLEST target at which it is still present - and that is found by
-# walking upwards and overwriting. Ascending order, last write wins.
+# Twelve passes, 40 up to 95. Ascending order, minimum wins - see the module docstring.
 SIGNIFICANCE_TARGETS = [40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95]
 
 
 def _cpsat_solve(orders, skus, total_value, target_frac, timeout=120):
-    """Same solver as the main calculation.
+    """CP-SAT: minimise SKU count while covering >= target_frac of total_value.
 
-    Kept as a thin copy rather than imported from tasks.py so the sweep's result can
-    never be affected by an unrelated change to the calculation's call signature.
+    A private copy of the calculation's solver rather than an import, so the two can
+    never drift into each other through a shared signature, and so a change to the
+    calculation's calling convention cannot silently move these numbers.
     """
     import math
     from ortools.sat.python import cp_model
@@ -64,6 +66,7 @@ def _cpsat_solve(orders, skus, total_value, target_frac, timeout=120):
             model.Add(y[order['id']] <= x[sku])
 
     target_value = math.ceil(target_frac * float(total_value) - 1e-7)
+    # Scale values to keep the integer constraint away from float precision trouble.
     scale = 100
     scaled_values = {o['id']: max(1, round(float(o['value']) * scale)) for o in orders}
     model.Add(sum(scaled_values[o['id']] * y[o['id']] for o in orders) >= target_value * scale)
@@ -88,8 +91,8 @@ def _cpsat_solve(orders, skus, total_value, target_frac, timeout=120):
 def _greedy_fallback(orders, skus, total_value, target_frac):
     """Used when CP-SAT cannot produce a feasible solution at some target.
 
-    Same shape as the fallback in the main calculation, so a target that fails there
-    fails here for the same reason and the sweep stays comparable.
+    Same shape as the fallback in the calculation, so a target that fails there fails
+    here for the same reason and the sweep stays comparable with the matrix.
     """
     target_val = target_frac * float(total_value)
     contribution = defaultdict(float)
@@ -99,204 +102,82 @@ def _greedy_fallback(orders, skus, total_value, target_frac):
             contribution[s] += per
     selected = set()
     covered = 0.0
-    fulfilled = set()
     for s in sorted(contribution, key=lambda k: -contribution[k]):
         selected.add(s)
         for o in orders:
-            if s in o['skus']:
-                covered += float(o['value']) / len(o['skus']) if o['skus'] else 0
+            if s in o['skus'] and o['skus']:
+                covered += float(o['value']) / len(o['skus'])
         if covered >= target_val:
             break
-    for o in orders:
-        if o['skus'] and o['skus'] <= selected:
-            fulfilled.add(o['id'])
+    fulfilled = {o['id'] for o in orders if o['skus'] and o['skus'] <= selected}
     fulfilled_value = sum(o['value'] for o in orders if o['id'] in fulfilled)
     coverage = float(fulfilled_value) / float(total_value) * 100 if total_value > 0 else 0
     return selected, fulfilled, coverage
 
 
-def _build_inputs(task):
-    """Order and SKU inputs, built exactly the way the calculation builds them.
+def compute_significance(bl_inputs, base_target=95, timeout=120, progress=None):
+    """Entry threshold per article, from the task's own order data.
 
-    Mirrors run_assortment_optimization_task deliberately, because the sweep is only
-    meaningful if each pass answers the same question the calculation does at its own
-    target. Three details have to match exactly:
+    Args:
+        bl_inputs: {business_line: {'orders': [...], 'total_value': float, 'skus': set}}
+            exactly the inputs the calculation built for that line.
+        base_target: the document's own target, stored alongside so the UI can say
+            what the thresholds are relative to.
+        timeout: per-solve limit in seconds.
+        progress: optional callable(line_name, target, sku_count, coverage) for logging.
 
-      * sales are narrowed to the channels the document was built on;
-      * sales are grouped by business line, and each line is solved on its own;
-      * inactive and discontinued articles are left out of the orders;
-      * under the "orders" criterion every order is worth 1, NOT the number of lines
-        in it - the calculation sets the value rather than summing.
-
-    Any drift here would make the entry thresholds describe a different problem from
-    the matrix they are supposed to explain.
+    Returns:
+        {sku_id: lowest_target}, and a per-line/target trace for the run log.
     """
-    from decimal import Decimal
-
-    from apps.sales.models import SalesHistory
-
-    params = task.params or {}
-    from datetime import datetime as dt
-    date_from = params.get('date_from')
-    date_to = params.get('date_to')
-    if isinstance(date_from, str) and date_from:
-        date_from = dt.strptime(date_from, '%Y-%m-%d').date()
-    if isinstance(date_to, str) and date_to:
-        date_to = dt.strptime(date_to, '%Y-%m-%d').date()
-
-    sales = SalesHistory.objects.filter(warehouse__division=task.division)
-    if date_from:
-        sales = sales.filter(date__gte=date_from)
-    if date_to:
-        sales = sales.filter(date__lte=date_to)
-
-    # Channels, exactly as the calculation filters them. A document built on the two
-    # distribution channels must not be swept with builders and DIY as well: on
-    # Балт и СПб that is 11.5% of the order lines and 34.6% of the revenue, and the
-    # thresholds would describe a matrix nobody is looking at.
-    channels = params.get('channels')
-    if channels:
-        sales = sales.filter(channel__in=channels)
-
-    criterion = task.optimization_criterion or 'orders'
-
-    bl_sales = defaultdict(list)
-    # select_related instead of per-row attribute access: the calculation iterates
-    # these objects and the sweep must not turn twelve passes into N queries.
-    for sale in (sales.select_related('sku')
-                 .only('order_number', 'sku_id', 'sku__business_line', 'sku__is_active',
-                       'sku__discontinued', 'quantity', 'revenue', 'gross_profit')):
-        bl_name = str(sale.sku.business_line) if sale.sku.business_line else 'Без направления'
-        bl_sales[bl_name].append(sale)
-
-    lines = OrderedDict()
-    for bl_name, bl_sales_list in bl_sales.items():
-        order_skus = defaultdict(set)
-        order_value = defaultdict(Decimal)
-
-        for sale in bl_sales_list:
-            if not sale.sku.is_active or sale.sku.discontinued:
-                continue
-            on = sale.order_number
-            sid = sale.sku_id
-            if on is None:
-                continue
-            order_skus[on].add(sid)
-            if criterion == 'orders':
-                order_value[on] = Decimal('1')
-            elif criterion == 'quantity':
-                order_value[on] += sale.quantity or Decimal('0')
-            elif criterion == 'revenue':
-                order_value[on] += sale.revenue or Decimal('0')
-            elif criterion == 'profit':
-                order_value[on] += sale.gross_profit or Decimal('0')
-
-        orders = [
-            {'id': on, 'skus': sids, 'value': float(order_value[on])}
-            for on, sids in order_skus.items()
-        ]
-        total_value = sum(order_value.values())
-        if not orders or float(total_value) <= 0:
-            continue
-        sku_set = set()
-        for sids in order_skus.values():
-            sku_set.update(sids)
-        lines[bl_name] = {
-            'orders': orders,
-            'total_value': float(total_value),
-            'skus': sku_set,
-        }
-
-    return lines
-
-
-@shared_task(bind=True)
-def run_core_significance_task(self, task_id):
-    """Sweep the matrix target 95..40 and record each article's entry threshold.
-
-    Writes only `core_significance` and `core_significance_base`. The matrix itself
-    (`selected`, `auto_selected`) is left exactly as the calculation left it.
-    """
-    from apps.assortment.models import AssortmentTask, AssortmentResultItem
-    from apps.core.models import CalculationRun
-
-    task = AssortmentTask.objects.filter(id=task_id).first()
-    if task is None:
-        logger.warning('core_significance: task %s not found', task_id)
-        return {'status': 'task_not_found'}
-
-    # The sweep never takes the task's own status - that would make it look like a
-    # recalculation to anything watching. Its own CalculationRun rows carry the state.
-    base = float(task.target_coverage or 95)
-    lines = _build_inputs(task)
-
-    # sku_id -> lowest target at which it entered
     entry = {}
-    line_stats = []
-    calc_run = CalculationRun.objects.create(
-        run_type='forecast', warehouse=task.warehouse, status='running',
-        params={'kind': 'core_significance', 'division': task.division,
-                'targets': SIGNIFICANCE_TARGETS, 'base_target': base},
-    )
+    trace = []
 
-    try:
-        for bl_name, data in lines.items():
-            if data['total_value'] <= 0:
-                continue
-            for target in SIGNIFICANCE_TARGETS:
-                frac = target / 100.0
-                try:
-                    selected, _fulfilled, coverage = _cpsat_solve(
-                        data['orders'], list(data['skus']), data['total_value'], frac,
-                        timeout=120,
-                    )
-                except RuntimeError as exc:
-                    logger.warning('  BL %s target %s: %s, greedy fallback',
-                                   bl_name, target, exc)
-                    selected, _fulfilled, coverage = _greedy_fallback(
-                        data['orders'], list(data['skus']), data['total_value'], frac)
-                # Targets run upwards, so the last pass that still contains the article
-                # is the highest target it survives - which is not what we want. Take
-                # the minimum instead: an article's threshold is the lowest target at
-                # which it is needed, because below that the solver manages without it.
-                for sku_id in selected:
-                    prev_target = entry.get(sku_id)
-                    if prev_target is None or target < prev_target:
-                        entry[sku_id] = target
-                line_stats.append({
-                    'line': bl_name, 'target': target,
-                    'skus': len(selected), 'coverage': round(coverage, 2),
-                })
-            logger.info('  BL %s: %d SKUs scored', bl_name, len(data['skus']))
+    for line_name, data in (bl_inputs or {}).items():
+        orders = data.get('orders') or []
+        skus = list(data.get('skus') or [])
+        total_value = float(data.get('total_value') or 0)
+        if not orders or not skus or total_value <= 0:
+            continue
 
-        # A document's items are the authority on which articles exist here; articles
-        # the sweep never placed keep NULL rather than a fabricated number.
-        items = list(AssortmentResultItem.objects.filter(task_id=task_id)
-                     .values_list('id', 'sku_id'))
-        for item_id, sku_id in items:
-            val = entry.get(sku_id)
-            AssortmentResultItem.objects.filter(id=item_id).update(
-                core_significance=val,
-                core_significance_base=int(round(base)),
-            )
+        for target in SIGNIFICANCE_TARGETS:
+            try:
+                selected, _fulfilled, coverage = _cpsat_solve(
+                    orders, skus, total_value, target / 100.0, timeout=timeout)
+            except RuntimeError as exc:
+                logger.warning('  %s @ %s%%: %s, greedy fallback', line_name, target, exc)
+                selected, _fulfilled, coverage = _greedy_fallback(
+                    orders, skus, total_value, target / 100.0)
 
-        scored = sum(1 for _, sid in items if sid in entry)
-        calc_run.status = 'success'
-        calc_run.result = {'scored': scored, 'items': len(items),
-                           'lines': len(lines), 'stages': line_stats}
-        calc_run.completed_at = timezone.now()
-        calc_run.save()
+            # Ascending targets, minimum wins: the lowest target at which the article
+            # is still needed is the threshold that means something.
+            for sku_id in selected:
+                previous = entry.get(sku_id)
+                if previous is None or target < previous:
+                    entry[sku_id] = target
 
-        logger.info('core_significance done: %d/%d articles scored', scored, len(items))
-        return {'status': 'success', 'scored': scored, 'items': len(items),
-                'stages': len(line_stats)}
+            trace.append({'line': line_name, 'target': target,
+                          'skus': len(selected), 'coverage': round(coverage, 2)})
+            if progress:
+                progress(line_name, target, len(selected), coverage)
 
-    except Exception as exc:
-        calc_run.status = 'error'
-        calc_run.result = {'error': str(exc)}
-        calc_run.completed_at = timezone.now()
-        calc_run.save()
-        logger.exception('core_significance failed for task %s', task_id)
-        # Nothing was committed per article until the update loop, so a failure here
-        # leaves whatever previous sweep wrote in place rather than half a new one.
-        return {'status': 'error', 'error': str(exc)}
+        logger.info('  significance: %s scored, %d SKUs', line_name, len(skus))
+
+    return entry, trace
+
+
+def significance_summary(entry):
+    """Distribution of thresholds, for the document header and the run log."""
+    from collections import Counter
+    dist = Counter(entry.values())
+    bands = {'core': 0, 'significant': 0, 'noticeable': 0, 'peripheral': 0}
+    for value in entry.values():
+        if value <= 50:
+            bands['core'] += 1
+        elif value <= 70:
+            bands['significant'] += 1
+        elif value <= 85:
+            bands['noticeable'] += 1
+        else:
+            bands['peripheral'] += 1
+    return {'by_target': {str(k): v for k, v in sorted(dist.items())},
+            'scored': len(entry), 'bands': bands}

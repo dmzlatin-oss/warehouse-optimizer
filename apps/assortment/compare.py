@@ -28,6 +28,10 @@ INDICATOR_GROUPS = [
         'indicators': [
             {'key': 'std__selected', 'field': 'selected', 'label': 'Матрица после корректировки'},
             {'key': 'std__auto_selected', 'field': 'auto_selected', 'label': 'Матрица (авто)'},
+            {'key': 'std__core_significance', 'field': 'core_significance',
+             'label': 'Значимость (порог входа, %)'},
+            {'key': 'std__core_significance_base', 'field': 'core_significance_base',
+             'label': 'Значимость: база покрытия, %'},
             {'key': 'std__demand_value', 'field': 'demand_value', 'label': 'Значение спроса'},
             {'key': 'std__demand_share', 'field': 'demand_share', 'label': 'Доля спроса %'},
             {'key': 'std__abc_div', 'field': 'abc_div', 'label': 'ABC (нормативы)'},
@@ -149,6 +153,12 @@ def _value_for(task, item, key):
         if field in ('selected', 'auto_selected'):
             ri = item.result_item
             return bool(getattr(ri, field)) if ri else False
+        # Significance thresholds live on the result item too, and are plain
+        # integers rather than booleans - None means the sweep did not place the
+        # article, which must stay null rather than reading as 0 or 95.
+        if field in ('core_significance', 'core_significance_base'):
+            ri = item.result_item
+            return getattr(ri, field, None) if ri else None
         val = getattr(item, field, None)
         # Decimal / bool -> JSON-serialisable
         if val is None:

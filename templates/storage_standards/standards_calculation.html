@@ -156,6 +156,7 @@ const ALL_COLUMNS = [
     { key: 'is_new', label: 'Новинка', sort: 'is_new', default: true },
     { key: 'selected', label: 'Матрица (кор.)', sort: 'selected', default: true, bool: true },
     { key: 'auto_selected', label: 'Матрица (исх.)', sort: 'auto_selected', default: true, bool: true },
+    { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
     { key: 'abc_div', label: 'ABC', sort: 'abc_div', default: true },
     { key: 'demand_type', label: 'Тип спроса', sort: 'demand_type', default: true },
     { key: 'adi', label: 'ADI', sort: 'adi', default: true },
@@ -210,6 +211,10 @@ const ALL_FILTERS = [
     { key: 'f_boxes', label: 'Короб. отгр.', type: 'select', options: ['Да','Нет'] },
     { key: 'f_in_matrix', label: 'Матрица (кор.)', type: 'select', options: ['Да','Нет'] },
     { key: 'f_in_matrix_orig', label: 'Матрица (исх.)', type: 'select', options: ['Да','Нет'] },
+    // Same bands as the document table, so a filter reads like the colours.
+    // 'Без значения' stays separate: unscored is not weak.
+    { key: 'f_significance', label: 'Значимость', type: 'select',
+      options: ['Ядро (≤50%)','Значимая (51–70%)','Заметная (71–85%)','Слабая (86–95%)','Без значения'] },
     { key: 'f_ss_method', label: 'Метод SS', type: 'select', options: ['Статистический','Эмпирический','Не рассчитан'] },
     { key: 'f_revenue', label: 'Выручка', type: 'number', minKey: 'f_revenue_min', maxKey: 'f_revenue_max' },
     { key: 'f_qty', label: 'Объём продаж (нат.)', type: 'number', minKey: 'f_qty_min', maxKey: 'f_qty_max' },
@@ -594,6 +599,26 @@ function renderRow(r) {
         else if (c.key === 'allowed_shipment_in_boxes' || c.key === 'flagship_collection' ||
                  c.key === 'discontinued' || c.key === 'made_to_order' || c.key === 'is_active' ||
                  c.key === 'selected' || c.key === 'manually_corrected' || c.key === 'auto_selected') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${chk(v)}</td>`;
+        else if (c.key === 'core_significance') {
+            // Same reading as the document table: the lowest matrix target at which
+            // the article is still needed. Lower is more important, green to red. A
+            // null is an article the sweep never placed - shown as a dash, not as a
+            // weak one.
+            const sig = v == null ? null : Number(v);
+            let cls, tip, txt;
+            if (sig == null) { cls = 'text-gray-300'; txt = '—'; tip = 'Значимость не рассчитана'; }
+            else {
+                cls = sig <= 50 ? 'bg-green-600 text-white font-semibold'
+                    : sig <= 70 ? 'bg-green-400 text-green-950 font-semibold'
+                    : sig <= 85 ? 'bg-amber-300 text-amber-950'
+                    : 'bg-red-400 text-white font-semibold';
+                txt = sig + '%';
+                tip = `Порог входа ${sig}%` + (sig <= 50 ? ' — ядро матрицы'
+                    : sig <= 70 ? ' — значимый' : sig <= 85 ? ' — заметный'
+                    : ' — попадает только при высоком покрытии');
+            }
+            html += `<td class="px-2 py-1 text-center ${cls}" title="${tip}" ${tdAttr}>${txt}</td>`;
+        }
         else if (c.key === 'name') { const t = (v || '-'); html += `<td class="px-2 py-1 max-w-[150px] truncate" title="${t}" ${tdAttr}>${t.length > 30 ? t.substring(0, 30) + '...' : t}</td>`; }
         else if (['adi','cv2','mape','f1','f2','f3','rop','safety_stock','max_stock','revenue','sales_qty','demand_value','demand_share','user_safety_stock','user_reorder_point','user_max_stock','collection_year'].includes(c.key)) html += `<td class="px-2 py-1 text-right whitespace-nowrap" ${tdAttr}>${v !== undefined && v !== null ? (c.key==='collection_year'? v : v.toLocaleString('ru-RU', { maximumFractionDigits: 2 })) : '-'}</td>`;
         else html += `<td class="px-2 py-1 whitespace-nowrap" ${tdAttr}>${v || '-'}</td>`;
@@ -799,6 +824,8 @@ const MODEL_MAPE_COLS = [
     { key: 'allowed_shipment_in_boxes', label: 'Отгрузка в коробках', default: false, bool: true },
     { key: 'selected', label: 'Матрица (кор.)', default: true, bool: true },
     { key: 'auto_selected', label: 'Матрица (исх.)', default: true, bool: true },
+        { key: 'core_significance', label: 'Значимость', default: true },
+        { key: 'core_significance_base', label: 'Значимость: база, %', default: false },
     { key: 'simple_average', label: 'Простое среднее', default: true, model: true },
     { key: 'moving_average', label: 'Скользящее среднее', default: true, model: true },
     { key: 'ses', label: 'SES', default: true, model: true },

@@ -54,13 +54,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
         <a href="{% url 'assortment:task_recalculate' task.pk %}" class="bg-orange-500 text-white px-3 py-1 rounded text-sm hover:bg-orange-600 ml-2" title="Пересчитать оптимизацию">
             <i class="fas fa-sync mr-1"></i> Пересчитать
         </a>
-        <a href="{% url 'assortment:task_core_significance' task.pk %}"
-           class="bg-teal-600 text-white px-3 py-1 rounded text-sm hover:bg-teal-700 ml-2"
-           onclick="return confirm('Рассчитать значимость артикулов? Это параллельный расчёт: матрица, нормативы и правки не изменятся. Займёт несколько минут.');"
-           title="Параллельный расчёт значимости: 12 вариантов матрицы с шагом 5%% от 95%% до 40%%. Матрица не изменяется">
-            <i class="fas fa-layer-group mr-1"></i> Рассчитать значимость
-        </a>
-        <a href="{% url 'storage_standards:standards_from_assortment' task.pk %}" class="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700 ml-2">
+                <a href="{% url 'storage_standards:standards_from_assortment' task.pk %}" class="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700 ml-2">
             <i class="fas fa-calculator mr-1"></i> Нормативы
         </a>
         {% endif %}
@@ -94,7 +88,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 <!-- Core significance legend: the colour is the only place the reader learns what
      the thresholds mean, so it sits above the table rather than in a tooltip. -->
 <div id="sig-legend" class="hidden px-3 py-2 bg-teal-50 border-t text-[11px] text-gray-600">
-    <b class="text-gray-700">Значимость</b> — параллельный расчёт, матрица не изменяется.
+    <b class="text-gray-700">Значимость</b> — считается вместе с матрицей, отдельного запуска нет.
     Показывает наименьший порог покрытия, при котором артикул ещё попадает в матрицу:
     чем ниже порог, тем важнее позиция и тем ближе к ядру.
     <span class="ml-1">
@@ -104,7 +98,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
         <span class="ml-1 inline-block px-1.5 rounded bg-red-400 text-white font-semibold">86–95%</span>
         <span class="ml-2 text-gray-500">ядро → самый слабый</span>
     </span>
-    <span class="ml-2 text-gray-500">Прочерк — расчёт значимости для этого документа ещё не выполнялся.</span>
+    <span class="ml-2 text-gray-500">Прочерк — расчёт не отнёс артикул ни к одному порогу.</span>
 </div>
 
 <!-- Table -->
@@ -326,6 +320,11 @@ const ALL_FILTERS = [
     { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
     { key: 'f_selected', label: 'Матрица', type: 'select', options: ['Да','Нет'] },
     { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
+    // Significance bands mirror the colours in the column, so a filter and a
+    // cell read the same way. 'нет данных' is offered separately because an
+    // unscored article is not the same as a weak one.
+    { key: 'f_significance', label: 'Значимость', type: 'select',
+      options: ['Ядро (≤50%)','Значимая (51–70%)','Заметная (71–85%)','Слабая (86–95%)','Без значения'] },
     { key: 'f_series', label: 'Серия', type: 'text' },
     { key: 'f_collection', label: 'Коллекция', type: 'select', options: [] },
     { key: 'f_collection_year', label: 'Год коллекции', type: 'select', options: [] },
@@ -550,9 +549,10 @@ function renderRow(r) {
             if (sig == null) {
                 sigCls = 'text-gray-300';
                 sigTxt = '&#8212;';
-                sigTitle = base
-                    ? 'Прогон значимости не выполнен'
-                    : 'Значимость не рассчитана';
+                // No separate run to blame any more - significance comes out of the
+                // main calculation, so an empty cell means the calculation that
+                // produced these rows did not place the article at any target.
+                sigTitle = 'Значимость не рассчитана';
             } else {
                 // 40 -> core, 95 -> peripheral. Three bands rather than twelve shades:
                 // the reader needs core / significant / peripheral, not a colour

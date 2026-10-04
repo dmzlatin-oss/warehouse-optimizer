@@ -225,6 +225,23 @@ def task_detail_api(request, pk):
     if f_collection:
         rows = [r for r in rows if (r['collection'] or '') == f_collection]
 
+    # Significance bands, matching the colours in the column. Applied after the rows
+    # are built because the band is derived from the threshold. 'Без значения' is a
+    # real choice: an article the sweep never placed is not a weak article, it is an
+    # unmeasured one, and lumping it in with 86-95% would misreport it.
+    f_significance = request.GET.get('f_significance', '').strip()
+    if f_significance:
+        bands = {
+            'Ядро (≤50%)':        lambda r: r['core_significance'] is not None and r['core_significance'] <= 50,
+            'Значимая (51–70%)':  lambda r: r['core_significance'] is not None and 50 < r['core_significance'] <= 70,
+            'Заметная (71–85%)':  lambda r: r['core_significance'] is not None and 70 < r['core_significance'] <= 85,
+            'Слабая (86–95%)':    lambda r: r['core_significance'] is not None and r['core_significance'] > 85,
+            'Без значения':       lambda r: r['core_significance'] is None,
+        }
+        test = bands.get(f_significance)
+        if test:
+            rows = [r for r in rows if test(r)]
+
     # Sort
     sort_dirs = {
         'exchange_code': lambda r: r['code'], 'article': lambda r: r['article'],
@@ -243,14 +260,28 @@ def task_detail_api(request, pk):
         'abc_div': lambda r: r['abc_div'], 'abc_comp': lambda r: r['abc_comp'],
         'orders': lambda r: r['orders'], 'clients': lambda r: r['clients'],
         'selected': lambda r: r['selected'],
-        # Significance sorts so that "not scored yet" lands at the bottom in both
-        # directions instead of interleaving: null carries no rank, and a reader
-        # sorting by core should see the core first, not the missing data.
-        'core_significance': lambda r: (0 if r['core_significance'] is None
-                                        else 1, r['core_significance'] or 0),
+        # Significance sorts so that "not scored yet" lands at the bottom in BOTH
+        # directions instead of interleaving with real values: null carries no rank,
+        # so a reader sorting by core sees the core first and the missing data last.
+        #
+        # Ascending must therefore reverse the null marker too, otherwise `reverse`
+        # pushes the nulls (0) to the top and the reader opens the core view on a
+        # screen of dashes. reverse= is global, so the key itself flips sign when
+        # descending: keep the "has value" flag positive and flip only the threshold
+        # when the sort is descending, then restore the nulls to the bottom by
+        # sorting them out of the reversed pass entirely.
+        'core_significance': lambda r: (
+            r['core_significance'] if r['core_significance'] is not None else 10 ** 6
+        ),
     }
     if sort in sort_dirs:
         rows.sort(key=sort_dirs[sort], reverse=(order == 'desc'))
+        if sort == 'core_significance' and order == 'desc':
+            # reverse=True lifts the sentinel above every real threshold, so the
+            # unscored rows would open the view. Move them back to the end.
+            scored = [r for r in rows if r['core_significance'] is not None]
+            unscored = [r for r in rows if r['core_significance'] is None]
+            rows = scored + unscored
 
     total = len(rows)
     # Matrix counters over the current (filtered) selection.
@@ -503,42 +534,6 @@ def task_recalculate(request, pk):
     run_assortment_optimization_task(task.id)
 
     messages.success(request, 'Оптимизация пересчитана. Нормативы обнулены.')
-    return redirect('assortment:task_detail', pk=task.pk)
-
-
-@login_required
-def task_core_significance(request, pk):
-    """Start the parallel core-significance sweep for one document.
-
-    Deliberately separate from task_recalculate: the calculation itself must not be
-    disturbed. This writes only the core_significance fields and never touches
-    selected / auto_selected / the standards.
-
-    Runs synchronously, like task_recalculate, so no worker is required. Twelve
-    targets across four business lines takes a few minutes on the large divisions,
-    which is why the button says so.
-    """
-    task = get_object_or_404(AssortmentTask, pk=pk)
-    if not _owns_task(request.user, task):
-        return _forbidden(pk)
-    if task.status == 'running':
-        messages.error(request, 'Оптимизация по этой задаче выполняется, дождитесь окончания')
-        return redirect('assortment:task_detail', pk=task.pk)
-
-    from .significance import run_core_significance_task
-    outcome = run_core_significance_task(task.id)
-
-    status = outcome.get('status')
-    if status == 'success':
-        messages.success(
-            request,
-            f'Значимость рассчитана: {outcome["scored"]} из {outcome["items"]} позиций '
-            f'получили порог входа.')
-    elif status == 'error':
-        messages.error(request, f'Не удалось рассчитать значимость: {outcome.get("error")}')
-    else:
-        messages.warning(request, 'Расчёт значимости не выполнен.')
-
     return redirect('assortment:task_detail', pk=task.pk)
 
 

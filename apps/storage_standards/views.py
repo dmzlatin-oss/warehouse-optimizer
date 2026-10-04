@@ -166,6 +166,7 @@ def standards_model_mape_api(request, task_id):
         'avg_daily_sales', 'avg_daily_forecast', 'forecast_m1', 'forecast_m2',
         'forecast_m3', 'user_safety_stock', 'user_reorder_point', 'user_max_stock',
         'ss_method', 'result_item__selected', 'result_item__auto_selected',
+        'result_item__core_significance', 'result_item__core_significance_base',
     }
     order_prefix = '-' if order == 'desc' else ''
 
@@ -186,6 +187,23 @@ def standards_model_mape_api(request, task_id):
     f_in_matrix = request.GET.get('f_in_matrix', '')
     if f_in_matrix == 'yes': qs = qs.filter(result_item__selected=True)
     elif f_in_matrix == 'no': qs = qs.filter(result_item__selected=False)
+
+    # Significance bands, matching the document table and its colours. 'Без значения'
+    # is separate on purpose: unscored is not the same as weak.
+    f_significance = request.GET.get('f_significance', '').strip()
+    if f_significance == 'Ядро (≤50%)':
+        qs = qs.filter(result_item__core_significance__isnull=False,
+                       result_item__core_significance__lte=50)
+    elif f_significance == 'Значимая (51–70%)':
+        qs = qs.filter(result_item__core_significance__gt=50,
+                       result_item__core_significance__lte=70)
+    elif f_significance == 'Заметная (71–85%)':
+        qs = qs.filter(result_item__core_significance__gt=70,
+                       result_item__core_significance__lte=85)
+    elif f_significance == 'Слабая (86–95%)':
+        qs = qs.filter(result_item__core_significance__gt=85)
+    elif f_significance == 'Без значения':
+        qs = qs.filter(result_item__core_significance__isnull=True)
 
     f_in_matrix_orig = request.GET.get('f_in_matrix_orig', '')
     if f_in_matrix_orig == 'yes': qs = qs.filter(result_item__auto_selected=True)
@@ -401,6 +419,12 @@ def standards_model_mape_api(request, task_id):
             'ss_method': s.ss_method,
             'selected': bool(s.result_item.selected) if s.result_item else False,
             'auto_selected': bool(s.result_item.auto_selected) if s.result_item else False,
+            # Core significance, produced by the optimization run. None means the
+            # article was never placed by the sweep - not a weak article.
+            'core_significance': (s.result_item.core_significance
+                                  if s.result_item else None),
+            'core_significance_base': (s.result_item.core_significance_base
+                                       if s.result_item else None),
             'mapes': {mname: mape_map.get(mname) for mname in MODEL_ORDER},
         })
 
@@ -1129,6 +1153,22 @@ def standards_calculation_api(request, task_id):
             f_in_matrix_orig = request.GET.get('f_in_matrix_orig', '')
             if f_in_matrix_orig == 'yes': pin_qs = pin_qs.filter(result_item__auto_selected=True)
             elif f_in_matrix_orig == 'no': pin_qs = pin_qs.filter(result_item__auto_selected=False)
+            # Significance bands, matching the document table and its colours.
+            # 'Без значения' is separate: unscored is not the same as weak.
+            f_significance = request.GET.get('f_significance', '').strip()
+            if f_significance == 'Ядро (≤50%)':
+                pin_qs = pin_qs.filter(result_item__core_significance__isnull=False,
+                                       result_item__core_significance__lte=50)
+            elif f_significance == 'Значимая (51–70%)':
+                pin_qs = pin_qs.filter(result_item__core_significance__gt=50,
+                                       result_item__core_significance__lte=70)
+            elif f_significance == 'Заметная (71–85%)':
+                pin_qs = pin_qs.filter(result_item__core_significance__gt=70,
+                                       result_item__core_significance__lte=85)
+            elif f_significance == 'Слабая (86–95%)':
+                pin_qs = pin_qs.filter(result_item__core_significance__gt=85)
+            elif f_significance == 'Без значения':
+                pin_qs = pin_qs.filter(result_item__core_significance__isnull=True)
             # Filters mirrored from the optimization (assortment) tab
             f_active = request.GET.get('f_active', '').strip()
             if f_active == 'yes': pin_qs = pin_qs.filter(sku__is_active=True)
@@ -1274,6 +1314,23 @@ def standards_calculation_api(request, task_id):
         if vmax:
             qs = qs.filter(**{f'{field}__lte': float(vmax)})
 
+    # Significance bands, matching the document table and its colours. 'Без значения'
+    # is separate on purpose: unscored is not the same as weak.
+    f_significance = request.GET.get('f_significance', '').strip()
+    if f_significance == 'Ядро (≤50%)':
+        qs = qs.filter(result_item__core_significance__isnull=False,
+                       result_item__core_significance__lte=50)
+    elif f_significance == 'Значимая (51–70%)':
+        qs = qs.filter(result_item__core_significance__gt=50,
+                       result_item__core_significance__lte=70)
+    elif f_significance == 'Заметная (71–85%)':
+        qs = qs.filter(result_item__core_significance__gt=70,
+                       result_item__core_significance__lte=85)
+    elif f_significance == 'Слабая (86–95%)':
+        qs = qs.filter(result_item__core_significance__gt=85)
+    elif f_significance == 'Без значения':
+        qs = qs.filter(result_item__core_significance__isnull=True)
+
     # Manual correction = the final matrix decision differs from the algorithm's
     # automatic selection (selected != auto_selected on the result item).
     f_correction = request.GET.get('f_correction', '').strip()
@@ -1303,6 +1360,8 @@ def standards_calculation_api(request, task_id):
         'allowed_shipment_in_boxes': 'std.allowed_shipment_in_boxes',
         'standard_package_size': 'std.standard_package_size', 'box_package_size': 'std.box_package_size',
         'selected': 'ari.selected', 'auto_selected': 'ari.auto_selected',
+        'core_significance': 'ari.core_significance',
+        'core_significance_base': 'ari.core_significance_base',
         'collection': 'sku.collection', 'collection_year': 'sku.collection_year',
         'is_active': 'sku.is_active', 'discontinued': 'sku.discontinued',
         'made_to_order': 'sku.made_to_order', 'package_type': 'sku.package_type',
@@ -1400,6 +1459,21 @@ def standards_calculation_api(request, task_id):
     elif f_in_matrix_orig == 'no': where_parts.append('ari.auto_selected = FALSE')
 
     # --- Filters mirrored from the optimization (assortment) tab ---
+    # Significance bands, matching the document table and its colours. NULL is kept
+    # apart from the weak band: an unscored article is not a weak article.
+    f_significance = request.GET.get('f_significance', '').strip()
+    if f_significance == 'Ядро (≤50%)':
+        where_parts.append('ari.core_significance IS NOT NULL AND ari.core_significance <= 50')
+    elif f_significance == 'Значимая (51–70%)':
+        where_parts.append('ari.core_significance > 50 AND ari.core_significance <= 70')
+    elif f_significance == 'Заметная (71–85%)':
+        where_parts.append('ari.core_significance > 70 AND ari.core_significance <= 85')
+    elif f_significance == 'Слабая (86–95%)':
+        where_parts.append('ari.core_significance > 85')
+    elif f_significance == 'Без значения':
+        where_parts.append('ari.core_significance IS NULL')
+
+    # --- Filters mirrored from the optimization (assortment) tab ---
     f_active = request.GET.get('f_active', '').strip()
     if f_active == 'yes': where_parts.append('sku.is_active = TRUE')
     elif f_active == 'no': where_parts.append('sku.is_active = FALSE')
@@ -1485,6 +1559,12 @@ def standards_calculation_api(request, task_id):
     # Build ORDER BY
     order_sql = f'{"-" if order == "desc" else ""}{sort_map_sql.get(sort, "sku.exchange_code")}'
     order_sql = order_sql.replace('-', '') + (' DESC' if order == 'desc' else '')
+    # PostgreSQL puts NULLs FIRST on DESC and LAST on ASC by default, so sorting a
+    # column that has gaps opens the view on empty rows when descending. For
+    # significance that reads as "the weakest articles are 40%" - the opposite of the
+    # truth. Pin the unscored rows to the end in both directions.
+    if sort in ('core_significance', 'core_significance_base'):
+        order_sql += ' NULLS LAST'
 
     sql = f"""
         SELECT sku.id, sku.id AS sku_id, sku.exchange_code, sku.article, sku.name,
@@ -1503,7 +1583,8 @@ def standards_calculation_api(request, task_id):
                std.period_sales_qty, std.period_revenue,
                std.lead_time_days, std.coverage_period_days, std.ss_method,
                std.allowed_shipment_in_boxes, std.standard_package_size, std.box_package_size,
-               ari.selected, ari.auto_selected
+               ari.selected, ari.auto_selected,
+               ari.core_significance, ari.core_significance_base
         FROM storage_standards_assortmentstandard std
         JOIN assortment_assortmentresultitem ari ON ari.id = std.result_item_id
         JOIN nomenclature_sku sku ON std.sku_id = sku.id
@@ -1565,6 +1646,10 @@ def standards_calculation_api(request, task_id):
                 'box_package_size': safe_float(row_dict['box_package_size']),
                 'selected': bool(row_dict['selected']),
                 'auto_selected': bool(row_dict['auto_selected']),
+                # Core significance from the optimization run. NULL means the sweep
+                # never placed the article - a dash, not a weak one.
+                'core_significance': row_dict.get('core_significance'),
+                'core_significance_base': row_dict.get('core_significance_base'),
                 'saved': True,
             })
 

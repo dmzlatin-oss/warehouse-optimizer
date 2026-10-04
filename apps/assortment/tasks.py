@@ -154,6 +154,7 @@ def run_assortment_optimization_task(self, task_id):
         total_all_value = Decimal('0')
         total_all_orders = 0
         bl_results = {}
+        bl_inputs = {}
 
         for bl_name, bl_sales_list in bl_sales.items():
             # Build order data for this business line
@@ -225,6 +226,15 @@ def run_assortment_optimization_task(self, task_id):
                     if float(covered_val) >= target_val:
                         break
                 coverage = float(covered_val) / float(total_value) * 100 if total_value > 0 else 0
+
+            # Keep the line's orders for the significance sweep below. Without this
+            # the sweep would have to re-query and re-group every sale just to answer
+            # the same question twelve more times.
+            bl_inputs[bl_name] = {
+                'orders': orders_data,
+                'total_value': float(total_value),
+                'skus': sku_list,
+            }
 
             # Store results for this business line
             bl_results[bl_name] = {
@@ -383,15 +393,38 @@ def run_assortment_optimization_task(self, task_id):
             # matrix (initial calculation == auto selection; corrections are applied
             # later via task_save_corrections). AssortmentStandard only references it.
             AssortmentResultItem.objects.filter(task=task).delete()
+
+            # Core significance, computed here rather than as a separate run: the
+            # order data for every business line is already in memory, so the twelve
+            # CP-SAT passes cost no extra queries and no second walk over the sales
+            # rows. The threshold is then written on the row as it is created, so the
+            # field is populated by the same bulk_create rather than by a second pass
+            # over the whole table.
+            from .significance import compute_significance, significance_summary
+
+            sig_entry, sig_trace = compute_significance(
+                bl_inputs,
+                base_target=float(task.target_coverage or 95),
+                timeout=120,
+            )
+            sig_base = int(round(float(task.target_coverage or 95)))
+            sig_summary = significance_summary(sig_entry)
+            logger.info('Task %s significance: %d/%d scored, bands=%s',
+                        task_id, sig_summary['scored'], len(all_sku_ids),
+                        sig_summary['bands'])
+
             ari_to_create = []
             for sku_id in all_sku_ids:
                 is_in = sku_id in selected
+                threshold = sig_entry.get(sku_id)
                 ari_to_create.append(AssortmentResultItem(
                     task=task, sku_id=sku_id,
                     selected=is_in,
                     auto_selected=is_in,
                     demand_value=sku_revenue_all.get(sku_id, 0),
                     comment='',
+                    core_significance=threshold,
+                    core_significance_base=sig_base if threshold is not None else None,
                 ))
             AssortmentResultItem.objects.bulk_create(ari_to_create)
 
@@ -428,6 +461,8 @@ def run_assortment_optimization_task(self, task_id):
             'date_to': str(date_to) if date_to else None,
             'cutoff_date': str(cutoff_date),
             'business_lines': bl_results,
+            'core_significance': sig_summary,
+            'core_significance_stages': sig_trace,
         }
 
         task.status = 'completed'
