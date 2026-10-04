@@ -34,6 +34,8 @@
 </div>
 
 <div id="tabpane-all">
+<!-- якорь для панели отборов, когда активна другая вкладка -->
+<div id="filters-home"></div>
 <div id="filters" class="bg-white rounded-lg shadow p-4 mb-4">
     <div id="filters-all" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div>
@@ -152,7 +154,10 @@
 <!-- ======================= ПОДРАЗДЕЛЕНИЕ ПОДРОБНО ======================== -->
 <div id="tabpane-div" class="hidden">
 
-    <!-- отборы этой вкладки; при отрисовке переезжают в закреплённую шапку -->
+    <!-- отборы этой вкладки; при отрисовке переезжают в закреплённую шапку.
+         Рядом пустой якорь: сюда возвращается панель общей вкладки, когда
+         активна эта, иначе панель теряет элементы управления. -->
+    <div id="div-filters-home"></div>
     <div id="div-filters" class="bg-white rounded-lg shadow p-4 mb-4">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div>
@@ -409,6 +414,15 @@ function readProductFilters(state, ids, reload){
 
 function renderFilters(d){
   const p = document.getElementById('period-opts');
+  // Every control this block touches must exist before it starts. A single missing
+  // one used to throw on its first lookup and the whole filters panel disappeared,
+  // taking the period and division controls with it - a blank page with an error
+  // message where the controls should be.
+  if (!p || !document.getElementById('from-date') || !document.getElementById('to-date')
+      || !document.getElementById('div-list') || !document.getElementById('grp-list')) {
+    console.warn('renderFilters: панель отборов вне документа, пропуск');
+    return;
+  }
   if (!p.dataset.ready) {
     p.dataset.ready = '1';
     d.period_choices.forEach(c => {
@@ -699,6 +713,11 @@ let DIV = null, dailyChart = null, stdChart = null;
 
 function renderDivPeriods(d){
   const box = document.getElementById('div-period-opts');
+  if (!box || !document.getElementById('div-select')
+      || !document.getElementById('div-grp-list')) {
+    console.warn('renderDivPeriods: панель отборов вне документа, пропуск');
+    return;
+  }
   if (!box.dataset.ready) {
     box.dataset.ready = '1';
     d.period_choices.forEach(c => {
@@ -1207,10 +1226,10 @@ function renderSkuTable(d){
     return skuSort.dir * (Number(av) - Number(bv));
   });
   const unit = d.primary_unit || '';
-  // Spelled out because two of the columns are easy to misread:
-  // «Остаток ÷ СЗ» is a ratio, «Оборачиваемость» is period sales over the closing
-  // balance - a huge figure there means the article was almost out of stock, not
-  // that it sold brilliantly.
+  // Spelled out because the ratios are easy to misread. «Оборачиваемость» is the
+  // closing balance over average MONTHLY sales, read as months of cover: 3 means the
+  // position sits for three months, so a large figure means slow movement, not a
+  // strong seller.
   document.getElementById('sku-note').innerHTML =
     `${fmtInt(rows.length)} из ${fmtInt(d.sku_total)} SKU · объёмы в ${esc(unit || 'натуральных единицах')}`
     + (d.sku_shown && d.sku_shown < d.sku_total
@@ -1219,12 +1238,7 @@ function renderSkuTable(d){
     + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ средние месячные продажи за период. Читается как месяцы покрытия: 0,5 — половина месяца, 3 — три месяца.`
-    + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
-
-    + `<br><b>Активный</b> — статус в номенклатурном справочнике. Расчёт охватывает и неактивные`
-    + ` позиции: ${fmtInt((d.skus||[]).filter(r=>!r.is_active).length)} из ${fmtInt(d.sku_total)}`
-    + ` неактивны, часть из них всё ещё лежит на складе.`
-    + `<br><b>Без нормативов</b> — колонка остаётся пустой: расчёт не присвоил позиции норматив.`;
+    + ` Большое значение означает медленное движение: 3 — позиция лежит три месяца.`;
   const cell = (r, c) => {
     let v;
     if (c.key === 'in_matrix')      v = r.in_matrix ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
@@ -1291,10 +1305,18 @@ function showTab(which){
   const all = which === 'all';
   document.getElementById('tabpane-all').classList.toggle('hidden', !all);
   document.getElementById('tabpane-div').classList.toggle('hidden', all);
-  // The filters live in the sticky bar, so the settings stay reachable no matter
-  // how far down the page is scrolled - without jumping back to the top.
+  // The filters live in the sticky bar, so the settings stay reachable no matter how
+  // far down the page is scrolled - without jumping back to the top.
+  //
+  // Only the ACTIVE panel is moved into the bar; the other one stays inside its own
+  // (hidden) pane. Moving both meant the inactive pane lost its controls, and a
+  // render that ran against it hit null on its first lookup and took the whole
+  // filters block down.
   const slot = document.getElementById('filter-slot');
   const panel = document.getElementById(all ? 'filters' : 'div-filters');
+  const other = document.getElementById(all ? 'div-filters' : 'filters');
+  const home = document.getElementById(all ? 'div-filters-home' : 'filters-home');
+  if (other && home && other.parentElement !== home) home.appendChild(other);
   if (slot && panel && panel.parentElement !== slot) slot.replaceChildren(panel);
   panel && panel.classList.remove('mb-4');
   const ta = document.getElementById('tab-all'), td = document.getElementById('tab-div');
@@ -1502,6 +1524,13 @@ document.querySelectorAll('[data-all],[data-none]').forEach(b => {
   if (slot && panel && panel.parentElement !== slot) {
     slot.replaceChildren(panel);
     panel.classList.remove('mb-4');
+  }
+  // Anchor points inside each pane, so the panel that is not in the bar has a home
+  // to go back to. Without these the inactive pane is left empty when its tab is
+  // shown again.
+  const allHome = document.getElementById('filters-home');
+  if (allHome && !document.getElementById('div-filters-home')) {
+    allHome.appendChild(document.getElementById('div-filters'));
   }
   // Open by default; collapsing it is a choice that survives a reload, because a
   // long page always ends up needing it again.
