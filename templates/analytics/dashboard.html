@@ -84,7 +84,7 @@
             <button data-clear="year-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
         </div>
         <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
+            <label class="block text-xs font-medium text-gray-600 mb-1.5">Серия (поиск)</label>
             <input type="text" id="series-input" placeholder="начните вводить название…"
                    class="w-full border rounded px-2 py-1 text-xs">
             <button data-clear-input="series-input" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
@@ -197,7 +197,7 @@
                 <button data-clear="div-year-select" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-600 mb-1.5">Тема (поиск)</label>
+                <label class="block text-xs font-medium text-gray-600 mb-1.5">Серия (поиск)</label>
                 <input type="text" id="div-series-input" placeholder="начните вводить название…"
                        class="w-full border rounded px-2 py-1 text-xs">
                 <button data-clear-input="div-series-input" class="mt-1 text-[10px] text-gray-500 hover:underline">сбросить</button>
@@ -348,6 +348,11 @@ function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,
 function fillProductFilters(d, ids, state){
   const [collSel, yearSel, seriesInp, collCount] = ids;
   const coll = document.getElementById(collSel);
+  // The two tabs keep their own filter panel and only one is in the document at a
+  // time once both are moved into the sticky bar. Bail out cleanly if a control is
+  // absent rather than throwing on null.dataset - a throw here takes the whole
+  // filters block down and the reader loses the period and division controls.
+  if (!coll) return;
   if (!coll.dataset.ready) {
     coll.dataset.ready = '1';
     (d.collections_all || []).forEach(x => coll.add(new Option(x, x)));
@@ -356,12 +361,17 @@ function fillProductFilters(d, ids, state){
   }
   const sel = new Set(state.collections || []);
   [...coll.options].forEach(o => { o.selected = sel.has(o.value); });
-  const ys = new Set((state.years || []).map(String));
-  [...document.getElementById(yearSel).options].forEach(o => { o.selected = ys.has(o.value); });
-  document.getElementById(seriesInp).value = state.series || '';
-  if (collCount) {
+  const yr = document.getElementById(yearSel);
+  if (yr) {
+    const ys = new Set((state.years || []).map(String));
+    [...yr.options].forEach(o => { o.selected = ys.has(o.value); });
+  }
+  const si = document.getElementById(seriesInp);
+  if (si) si.value = state.series || '';
+  const cc = document.getElementById(collCount);
+  if (cc) {
     const n = state.collections ? state.collections.length : (d.collections_all || []).length;
-    document.getElementById(collCount).textContent = n + ' из ' + (d.collections_all || []).length;
+    cc.textContent = n + ' из ' + (d.collections_all || []).length;
   }
 }
 
@@ -372,7 +382,7 @@ function stickySummary(state, divisionsLabel){
   if (state.groups) parts.push(`групп: ${state.groups.length}`);
   if (state.collections) parts.push(`коллекций: ${state.collections.length}`);
   if (state.years) parts.push(`годов: ${state.years.length}`);
-  if (state.series) parts.push(`тема «${state.series}»`);
+  if (state.series) parts.push(`серия «${state.series}»`);
   if (state.channels) parts.push(`каналов: ${state.channels.length}`);
   const el = document.getElementById('filter-summary-sticky');
   if (el) el.textContent = parts.join(' · ');
@@ -480,7 +490,7 @@ function renderFilters(d){
   if (F.groups) parts.push(`групп: ${F.groups.length}`);
   if (F.collections) parts.push(`коллекций: ${F.collections.length}`);
   if (F.years) parts.push(`годов: ${F.years.length}`);
-  if (F.series) parts.push(`тема: «${F.series}»`);
+  if (F.series) parts.push(`серия: «${F.series}»`);
   document.getElementById('filter-summary').textContent = parts.join(' · ');
 
 
@@ -1104,45 +1114,82 @@ function renderGroupTable(d){
  *  the bands step by one month up to twelve, past which the figure says only that
  *  the article is not moving. */
 function renderTurnoverHist(d){
-  const rows = d.turnover_histogram || [];
-  const meta = rows.find(r => r.bands) || {};
+  const all = d.turnover_histogram || [];
+  const meta = all.find(r => r.is_meta) || {};
+  const rows = all.filter(r => !r.is_meta);
   const bands = meta.bands || [];
+  const openEnd = meta.open_end || 'более 12';
   const noSales = meta.no_sales || 'нет продаж';
-  const data = rows.filter(r => !r.bands);
+  // Both end columns always exist; they are where the interesting cases live, and
+  // dropping "более 12" hid exactly the articles the reader was looking for.
+  const cols = bands.concat([openEnd, noSales]);
+
   const note = document.getElementById('hist-note');
   if (note) {
-    note.textContent = 'Оборачиваемость = остаток на конец периода ÷ средние месячные продажи '
-      + `за ${d.window.start} — ${d.window.end}. Читается как месяцы покрытия: 0,5 — половина `
-      + `месяца, 3 — три месяца. Шаг 1 месяц до 12; «${noSales}» — позиции без продаж, `
-      + 'у них показатель не считается.';
+    note.textContent = 'Объём хранения в натуральных единицах: сколько лежит на складе по статьям '
+      + `с такой оборачиваемостью за ${d.window.start} — ${d.window.end}. `
+      + 'Оборачиваемость = остаток на конец периода ÷ средние месячные продажи; читается как месяцы '
+      + 'покрытия (0,5 — половина месяца, 3 — три месяца). Шаг 1 месяц до 12. Группы с несколькими '
+      + 'единицами показаны отдельными строками: м2 и штуки складывать нельзя, поэтому итог тоже '
+      + 'раздельно по каждой единице. Считается по позициям расчётного задания, поэтому объём '
+      + 'здесь может быть меньше итога сводки выше: та включает все позиции с остатком.';
   }
-  if (!data.length) {
-    document.getElementById('turnover-hist').innerHTML =
-      '<div class="px-4 py-6 text-center text-xs text-gray-400">Нет данных</div>';
+  const root = document.getElementById('turnover-hist');
+  if (!rows.length) {
+    root.innerHTML = '<div class="px-4 py-6 text-center text-xs text-gray-400">Нет данных</div>';
     return;
   }
 
-  const head = '<tr class="border-b text-gray-500"><th class="px-2 py-1.5 text-left font-medium sticky left-0 bg-white">Группа</th>'
-    + bands.map(b => `<th class="px-1.5 py-1.5 text-right font-medium" title="${b} мес.">${b}</th>`).join('')
-    + `<th class="px-1.5 py-1.5 text-right font-medium" title="без продаж">${noSales}</th></tr>`;
+  const fmtVol = v => (v >= 1000 ? fmtInt(v) : (v >= 10 ? fmtInt(v) : fmt1(v)));
 
-  const body = data.map(r => {
-    const isTotal = r.name === 'Итого';
-    const cls = isTotal ? 'bg-gray-50 border-t font-semibold' : 'border-b hover:bg-blue-50/40';
-    // Share of the row, so a band is readable as a share and not only as a count.
-    const cells = bands.concat([noSales]).map(b => {
-      const v = r.cells[b] || 0;
-      const sh = r.total ? (v / r.total) : 0;
-      const bg = v ? (isTotal ? 'bg-gray-200' : 'bg-blue-100') : '';
-      const strong = sh >= 0.25 ? 'font-semibold text-gray-800' : 'text-gray-500';
-      return `<td class="px-1.5 py-1 text-right ${strong} ${bg}"
-        title="${esc(r.name)}: ${v} из ${r.total}">${v ? fmtInt(v) : '<span class="text-gray-300">·</span>'}</td>`;
+  const head = '<tr class="border-b text-gray-500">'
+    + '<th class="px-2 py-1.5 text-left font-medium sticky left-0 bg-white">Группа</th>'
+    + cols.map(b => `<th class="px-1.5 py-1.5 text-right font-medium" title="${esc(b)} мес. покрытия">${esc(b)}</th>`).join('')
+    + '<th class="px-2 py-1.5 text-right font-medium border-l" title="Объём по строке">Объём</th>'
+    + '<th class="px-2 py-1.5 text-right font-medium" title="Статей в строке">SKU</th></tr>';
+
+  const body = rows.map(r => {
+    const cells = cols.map(b => {
+      const c = r.cells[b] || [0, 0];
+      const v = c[0] || 0, n = c[1] || 0;
+      if (!v) return `<td class="px-1.5 py-1 text-right text-gray-300">·</td>`;
+      const share = r.volume_total ? v / r.volume_total : 0;
+      const cls = b === openEnd ? 'text-amber-700 bg-amber-50 font-semibold'
+                : b === noSales ? 'text-red-700 bg-red-50'
+                : share >= 0.25 ? 'font-semibold text-gray-800' : 'text-gray-600';
+      return `<td class="px-1.5 py-1 text-right ${cls}" title="${esc(r.name)}: ${fmtInt(v)} ${esc(r.unit)} · ${fmtInt(n)} SKU">${fmtVol(v)}</td>`;
     }).join('');
-    return `<tr class="${cls}"><td class="px-2 py-1 text-left sticky left-0 ${isTotal?'bg-gray-50':'bg-white'}">${esc(r.name)}</td>${cells}</tr>`;
+    const isMixed = false;
+    return `<tr class="border-b hover:bg-blue-50/40">
+      <td class="px-2 py-1 text-left sticky left-0 bg-white">${esc(r.name)}
+        <span class="text-gray-400">(${esc(r.unit)})</span></td>
+      ${cells}
+      <td class="px-2 py-1 text-right border-l font-semibold">${fmtInt(r.volume_total)}</td>
+      <td class="px-2 py-1 text-right text-gray-500">${fmtInt(r.sku_total)}</td></tr>`;
   }).join('');
 
-  document.getElementById('turnover-hist').innerHTML =
-    `<table class="min-w-full text-xs"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  // Horizontal totals: the reader needs the volume each band holds across the
+  // division. Bands mix units, so the total row is per unit rather than one grand
+  // sum - summing m2 and pieces would be a number with no meaning.
+  const byUnit = {};
+  rows.forEach(r => {
+    const u = byUnit[r.unit] || (byUnit[r.unit] = {vol:0, sku:0, cells:Object.fromEntries(cols.map(b=>[b,0]))});
+    u.vol += r.volume_total; u.sku += r.sku_total;
+    cols.forEach(b => { u.cells[b] += (r.cells[b] || [0,0])[0] || 0; });
+  });
+  const totals = Object.keys(byUnit).map(u => {
+    const g = byUnit[u];
+    const cells = cols.map(b => {
+      const v = g.cells[b] || 0;
+      return `<td class="px-1.5 py-1.5 text-right ${v?'text-gray-700':'text-gray-300'}">${v?fmtVol(v):'·'}</td>`;
+    }).join('');
+    return `<tr class="bg-gray-50 border-t font-semibold">
+      <td class="px-2 py-1.5 text-left sticky left-0 bg-gray-50">Итого, ${esc(u)}</td>${cells}
+      <td class="px-2 py-1.5 text-right border-l">${fmtInt(g.vol)}</td>
+      <td class="px-2 py-1.5 text-right text-gray-500">${fmtInt(g.sku)}</td></tr>`;
+  }).join('');
+
+  root.innerHTML = `<table class="min-w-full text-xs"><thead>${head}</thead><tbody>${body}${totals}</tbody></table>`;
 }
 
 function renderSkuTable(d){

@@ -1392,17 +1392,24 @@ def _group_table(rows, primary_unit, days, window_end):
 
 
 def _turnover_histogram(rows):
-    """How many articles fall into each turnover band, per product group.
+    """Warehouse volume held in each turnover band, per product group.
 
     Turnover per the brief: stock at the end of the period divided by the average
-    monthly sales of that period. Read as months of cover - an article at 0.4 sits
-    for roughly twelve days - which is what makes "one month per band up to twelve"
-    the natural scale: past twelve months the band stops saying anything useful and
-    the article is simply not moving.
+    monthly sales of that period, read as months of cover. An article at 0.4 sits for
+    roughly twelve days, which is what makes one-month steps the natural scale.
 
-    Positions with no sales get their own column rather than being pushed into the
-    top band: an article that never sold is a different problem from one that sold
-    slowly.
+    The cell is the STOCK VOLUME of the articles in that band, in their own unit -
+    not a count of articles. A count answers "how many positions"; the reader needs
+    "how much space is tied up", and a hundred slow rolls weigh more than three
+    hundred slow square metres.
+
+    Bands run to twelve and then stay open: articles turning over more slowly than a
+    year exist and still sell, so they get their own column rather than being folded
+    into "no sales". Both that column and "no sales" are needed - never sold and sold
+    slowly are different problems.
+
+    A group trading in more than one unit is reported per unit: m2 and pieces cannot
+    be added, and pretending otherwise produces a number that means nothing.
     """
     BANDS = [(i, i + 1) for i in range(12)]      # 0-1, 1-2, ... 11-12 months
     OPEN_END = 'более 12'
@@ -1416,27 +1423,51 @@ def _turnover_histogram(rows):
                 return f'{lo}\u2013{hi}'
         return OPEN_END
 
-    groups = OrderedDict()
+    # group -> unit -> band -> [volume, sku_count]
+    grid = OrderedDict()
     for r in rows:
         g = r.get('group') or '(без группы)'
-        if g not in groups:
-            groups[g] = OrderedDict([(f'{lo}\u2013{hi}', 0) for lo, hi in BANDS]
-                                    + [(OPEN_END, 0), (NO_SALES, 0)])
-        groups[g][_band(r.get('turnover'))] += 1
+        u = r.get('uom') or '(без ед.)'
+        cell = grid.setdefault(g, OrderedDict()).setdefault(u, OrderedDict())
+        band = _band(r.get('turnover'))
+        if band not in cell:
+            cell[band] = [0.0, 0]
+        cell[band][0] += _f(r.get('stock')) or 0.0
+        cell[band][1] += 1
 
-    def _pack(name, cells):
-        return OrderedDict([('name', name), ('cells', cells),
-                            ('total', sum(cells.values()))])
+    out = []
+    for g, units in grid.items():
+        for u, cell in units.items():
+            bands = OrderedDict()
+            for lo, hi in BANDS:
+                bands[f'{lo}\u2013{hi}'] = cell.get(f'{lo}\u2013{hi}', [0.0, 0])
+            bands[OPEN_END] = cell.get(OPEN_END, [0.0, 0])
+            bands[NO_SALES] = cell.get(NO_SALES, [0.0, 0])
+            out.append(OrderedDict([
+                ('name', g),
+                ('unit', u),
+                ('cells', bands),
+                ('sku_total', sum(v[1] for v in cell.values())),
+                ('volume_total', round(sum(v[0] for v in cell.values()), 2)),
+                ('sku_open_end', bands[OPEN_END][1]),
+                ('sku_no_sales', bands[NO_SALES][1]),
+            ]))
+    # groups first by volume, then by how much sits above twelve months
+    out.sort(key=lambda r: (-r['volume_total'], -r['sku_open_end']))
 
-    out = [_pack(g, cells) for g, cells in
-           sorted(groups.items(), key=lambda kv: -sum(kv[1].values()))]
     totals = OrderedDict()
-    for cells in groups.values():
-        for k, v in cells.items():
-            totals[k] = totals.get(k, 0) + v
-    out.append(_pack('Итого', totals))
-    out.append(OrderedDict([('bands', [f'{lo}\u2013{hi}' for lo, hi in BANDS]),
-                            ('open_end', OPEN_END), ('no_sales', NO_SALES)]))
+    for r in out:
+        for band, (vol, n) in r['cells'].items():
+            b = totals.setdefault(band, [0.0, 0])
+            b[0] += vol
+            b[1] += n
+    meta = OrderedDict([
+        ('bands', [f'{lo}\u2013{hi}' for lo, hi in BANDS]),
+        ('open_end', OPEN_END), ('no_sales', NO_SALES),
+        ('totals', OrderedDict((k, [round(v[0], 2), v[1]]) for k, v in totals.items())),
+        ('is_meta', True),
+    ])
+    out.append(meta)
     return out
 
 
