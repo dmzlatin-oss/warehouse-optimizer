@@ -122,6 +122,7 @@ def _build_inputs(task):
     meaningful if each pass answers the same question the calculation does at its own
     target. Three details have to match exactly:
 
+      * sales are narrowed to the channels the document was built on;
       * sales are grouped by business line, and each line is solved on its own;
       * inactive and discontinued articles are left out of the orders;
       * under the "orders" criterion every order is worth 1, NOT the number of lines
@@ -148,6 +149,14 @@ def _build_inputs(task):
         sales = sales.filter(date__gte=date_from)
     if date_to:
         sales = sales.filter(date__lte=date_to)
+
+    # Channels, exactly as the calculation filters them. A document built on the two
+    # distribution channels must not be swept with builders and DIY as well: on
+    # Балт и СПб that is 11.5% of the order lines and 34.6% of the revenue, and the
+    # thresholds would describe a matrix nobody is looking at.
+    channels = params.get('channels')
+    if channels:
+        sales = sales.filter(channel__in=channels)
 
     criterion = task.optimization_criterion or 'orders'
 
