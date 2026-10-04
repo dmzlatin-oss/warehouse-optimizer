@@ -54,8 +54,17 @@ def _f(v):
         return None
 
 
-def _csv(value):
-    """'a, b ,c' -> ['a','b','c'] (empty list when absent)."""
+def _csv(value, absent_ok=True):
+    """'a, b ,c' -> ['a','b','c'].
+
+    Returns None when the parameter is absent and absent_ok is set, so callers can
+    tell "not filtered" from "filtered to nothing". Without that distinction an
+    empty selection was indistinguishable from no selection, and unticking every box
+    silently showed the full list instead of an empty one - which is what made the
+    group filter look like it applied and then snapped back.
+    """
+    if value is None and absent_ok:
+        return None
     return [x.strip() for x in (value or '').split(',') if x.strip()]
 
 
@@ -251,14 +260,18 @@ def dashboard_api(request):
     divisions_all = sorted(
         {v for v in sales_all.exclude(warehouse__division='')
          .values_list('warehouse__division', flat=True).distinct() if v})
-    divisions = [d for d in divisions_all if not only_divisions or d in only_divisions]
+    divisions = ([d for d in divisions_all if d in only_divisions]
+                 if only_divisions is not None else list(divisions_all))
 
     # SKU without a product group exist (28 rows); they belong to "все", not to
     # the filter list - and None would break the sort below.
     groups_all = sorted(
         {v for v in SKU.objects.exclude(product_group__isnull=True)
          .values_list('product_group__name', flat=True).distinct() if v})
-    groups = [g for g in groups_all if not only_groups or g in only_groups]
+    # `not only_groups` would turn an explicit empty selection back into "every
+    # group"; None means no filter, [] means nothing ticked.
+    groups = ([g for g in groups_all if g in only_groups]
+              if only_groups is not None else list(groups_all))
 
     # Format, collection and theme cut the selection down to a single product
     # line. «Тема» (series) runs to over a thousand values, so it is searched by
@@ -304,7 +317,11 @@ def dashboard_api(request):
         total_stock = sum(stock_by_unit.values())
         daily = total_qty / days if total_qty else None
         coverage = (total_stock / daily) if daily else None
-        turnover = (days / coverage) if coverage else None
+        # Definition of record: остаток ÷ средние месячные продажи, read as months of
+        # cover. Deliberately not days/coverage - that form is only equal when the
+        # sales figure is a single month, and over a twelve-month window it reports a
+        # twelfth of the figure.
+        turnover = (total_stock / (daily * 30.4)) if daily else None
 
         task = _pick_task(div, start.isoformat(), end.isoformat())
         tasks_by_div[div] = task
@@ -316,7 +333,7 @@ def dashboard_api(request):
         mape_avg = None
         if info['standards_ready']:
             std = AssortmentStandard.objects.filter(task=task)
-            if not only_groups:
+            if only_groups is not None:
                 std = std.filter(sku__product_group__name__in=groups)
             total_skus = std.count()
             in_matrix = (AssortmentResultItem.objects
@@ -478,7 +495,7 @@ def _carried_balance(snap, divisions, groups, product_q=None):
                                                   'sku__product_group__name',
                                                   'sku__unit_of_measure', 'stock_quantity')
                                    .order_by('sku_id', 'date')):
-        if groups and g not in groups:
+        if groups is not None and g not in groups:
             continue
         # rows are ordered by sku then date, so the final write for a SKU is the
         # newest upload at or before the cutoff - its balance in force
@@ -535,7 +552,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
         if not task or not _task_info(task)['standards_ready']:
             continue
         sel_ids = AssortmentResultItem.objects.filter(task=task, selected=True)
-        if only_groups:
+        if only_groups is not None:
             sel_ids = sel_ids.filter(sku__product_group__name__in=only_groups)
         sel_ids = sel_ids.values('sku_id')
         for r in (AssortmentStandard.objects.filter(task=task, sku_id__in=sel_ids)
@@ -560,7 +577,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
         if not task or not _task_info(task)['standards_ready']:
             continue
         qs = AssortmentStandard.objects.filter(task=task)
-        if only_groups:
+        if only_groups is not None:
             qs = qs.filter(sku__product_group__name__in=only_groups)
         for r in (qs.values('sku__product_group__name', 'sku__unit_of_measure')
                   .annotate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
@@ -798,7 +815,7 @@ def _group_matrix_block(sales, stock, cards, tasks_by_div, stock_by_sku, groups,
         if not task or not _task_info(task)['standards_ready']:
             continue
         ri = AssortmentResultItem.objects.filter(task=task)
-        if only_groups:
+        if only_groups is not None:
             ri = ri.filter(sku__product_group__name__in=only_groups)
         rows = (ri.values('sku__product_group__name')
                    .annotate(total=Count('id'),
@@ -824,7 +841,7 @@ def _group_matrix_block(sales, stock, cards, tasks_by_div, stock_by_sku, groups,
         # values('sku_id') gives plain ids - passing the queryset itself would be
         # read as a SKU queryset by the relation check.
         sel_ids = AssortmentResultItem.objects.filter(task=task, selected=True)
-        if only_groups:
+        if only_groups is not None:
             sel_ids = sel_ids.filter(sku__product_group__name__in=only_groups)
         sel_ids = sel_ids.values('sku_id')
         rows = (AssortmentStandard.objects.filter(task=task, sku_id__in=sel_ids)
@@ -946,7 +963,7 @@ def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
         if not task or not _task_info(task)['standards_ready']:
             continue
         std = AssortmentStandard.objects.filter(task=task)
-        if only_groups:
+        if only_groups is not None:
             std = std.filter(sku__product_group__name__in=only_groups)
         rows = list(std.values_list('sku_id', 'safety_stock', 'forecast_model'))
         d = {'over': 0, 'under': 0, 'zero': 0}
@@ -977,7 +994,7 @@ def _alerts(sales, stock, cards, tasks_by_div, stock_by_sku, snap, only_groups):
         if not task:
             continue
         sel = AssortmentResultItem.objects.filter(task=task, selected=True)
-        if only_groups:
+        if only_groups is not None:
             sel = sel.filter(sku__product_group__name__in=only_groups)
         no_stock += sum(1 for sku_id in sel.values_list('sku_id', flat=True)
                         if stock_by_sku.get(sku_id, (0.0, None))[0] <= 0)
@@ -1110,7 +1127,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
                                          warehouse__division=division)
              .filter(product_q if product_q is not None else Q(pk__gte=1))
              .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
-    if groups:
+    if groups is not None:
         sales = sales.filter(sku__product_group__name__in=groups)
 
     per_day = {}
@@ -1129,7 +1146,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
     # balance by one channel's sales reported 420 days of cover for DIY.
     stock_qs = (StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
                 .filter(product_q if product_q is not None else Q(pk__gte=1)))
-    if groups:
+    if groups is not None:
         stock_qs = stock_qs.filter(sku__product_group__name__in=groups)
 
     # How many SKUs an ordinary export carries, to recognise a full one.
@@ -1152,7 +1169,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
                                                        'sku__unit_of_measure',
                                                        'stock_quantity', 'date')
                                  .order_by('sku_id', 'date')):
-        if groups and g not in groups:
+        if groups is not None and g not in groups:
             continue
         rows.setdefault((sku_id, uom or '(без ед.)'), []).append((d, _f(q) or 0.0))
         if uom:
@@ -1295,7 +1312,7 @@ def _monthly_standards(division, months, only_groups):
         if run:
             if run['id'] not in cache:
                 qs = AssortmentStandard.objects.filter(task_id=run['id'])
-                if only_groups:
+                if only_groups is not None:
                     qs = qs.filter(sku__product_group__name__in=only_groups)
                 sums = {'ss': {}, 'rop': {}, 'mx': {}}
                 for r in (qs.values('sku__unit_of_measure')
@@ -1360,8 +1377,9 @@ def _group_table(rows, primary_unit, days, window_end):
         b['unit'] = (primary_unit if (not b['mixed'] and primary_unit in units)
                      else (units[0] if units else primary_unit))
         b['units_list'] = units
-        b['turnover'] = ((b['stock'] / b['sales_qty'])
-                         if (b['sales_qty'] and b['stock'] >= 1) else None)
+        monthly = (b['sales_qty'] / (days / 30.4)) if (b['sales_qty'] and days) else None
+        b['turnover'] = ((b['stock'] / monthly)
+                         if (monthly and b['stock'] >= 1) else None)
         if b['turnover'] is not None and b['turnover'] > 60:
             b['turnover'] = None
         daily = (b['sales_qty'] / days) if (b['sales_qty'] and days) else None
@@ -1370,6 +1388,55 @@ def _group_table(rows, primary_unit, days, window_end):
             'name', 'unit', 'mixed', 'units_list', 'sku_total', 'sku_active', 'in_matrix',
             'is_new', 'has_standards', 'sales_qty', 'sales_revenue', 'stock',
             'stock_active', 'safety_stock', 'max_stock', 'turnover', 'coverage_days')]))
+    return out
+
+
+def _turnover_histogram(rows):
+    """How many articles fall into each turnover band, per product group.
+
+    Turnover per the brief: stock at the end of the period divided by the average
+    monthly sales of that period. Read as months of cover - an article at 0.4 sits
+    for roughly twelve days - which is what makes "one month per band up to twelve"
+    the natural scale: past twelve months the band stops saying anything useful and
+    the article is simply not moving.
+
+    Positions with no sales get their own column rather than being pushed into the
+    top band: an article that never sold is a different problem from one that sold
+    slowly.
+    """
+    BANDS = [(i, i + 1) for i in range(12)]      # 0-1, 1-2, ... 11-12 months
+    OPEN_END = 'более 12'
+    NO_SALES = 'нет продаж'
+
+    def _band(v):
+        if v is None or v <= 0:
+            return NO_SALES
+        for lo, hi in BANDS:
+            if lo < v <= hi:
+                return f'{lo}\u2013{hi}'
+        return OPEN_END
+
+    groups = OrderedDict()
+    for r in rows:
+        g = r.get('group') or '(без группы)'
+        if g not in groups:
+            groups[g] = OrderedDict([(f'{lo}\u2013{hi}', 0) for lo, hi in BANDS]
+                                    + [(OPEN_END, 0), (NO_SALES, 0)])
+        groups[g][_band(r.get('turnover'))] += 1
+
+    def _pack(name, cells):
+        return OrderedDict([('name', name), ('cells', cells),
+                            ('total', sum(cells.values()))])
+
+    out = [_pack(g, cells) for g, cells in
+           sorted(groups.items(), key=lambda kv: -sum(kv[1].values()))]
+    totals = OrderedDict()
+    for cells in groups.values():
+        for k, v in cells.items():
+            totals[k] = totals.get(k, 0) + v
+    out.append(_pack('Итого', totals))
+    out.append(OrderedDict([('bands', [f'{lo}\u2013{hi}' for lo, hi in BANDS]),
+                            ('open_end', OPEN_END), ('no_sales', NO_SALES)]))
     return out
 
 
@@ -1398,7 +1465,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
     examined = set(AssortmentResultItem.objects.filter(task=task)
                    .values_list('sku_id', flat=True))
     std = AssortmentStandard.objects.filter(task=task)
-    if groups:
+    if groups is not None:
         std = std.filter(sku__product_group__name__in=groups)
     if product_q is not None:
         std = std.filter(product_q)
@@ -1418,7 +1485,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
     sales = {}
     sq = SalesHistory.objects.filter(date__gte=start, date__lte=end,
                                      warehouse__division=division)
-    if groups:
+    if groups is not None:
         sq = sq.filter(sku__product_group__name__in=groups)
     if product_q is not None:
         sq = sq.filter(product_q)
@@ -1445,9 +1512,13 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
         # and dividing by a near-empty balance explodes (2 units left against
         # 4239 sold gives 2119x, which says the article is gone).
         coverage = (qty / (sold / days)) if sold > 0 else None
-        # Same definition as the chart, with the window standing in for the month:
-        # average stock over the period divided by the sales of that period.
-        turnover = (qty / sold) if (sold > 0 and qty >= 1) else None
+        # Definition of record, the same one used by the chart and the overview tab:
+        #     остаток на конец периода ÷ средние месячные продажи за период
+        # which reads as months of cover. Dividing by the whole period's sales
+        # (qty/sold) would give a twelfth of this for a twelve-month window, and the
+        # figure would silently change with the length of the filter.
+        monthly = (sold / (days / 30.4)) if (sold > 0 and days) else None
+        turnover = (qty / monthly) if (monthly and qty >= 1) else None
         if turnover is not None and turnover > 60:
             turnover = None        # position is gone, not selling fast
         rows.append(OrderedDict([
@@ -1472,7 +1543,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
         ]))
     # group membership comes from the SKU table, so apply the group/product cut
     # to the article list itself rather than only to the standards
-    if groups or product_q is not None:
+    if groups is not None or product_q is not None:
         # The article list has to respect the same cut as everything else, and the
         # standards-based query above cannot do it: a SKU without standards is
         # exactly the one that would drop out. Filter on SKU directly - that is
@@ -1481,7 +1552,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
         # One query, not one per clause: rebuilding the filter inside the loop ran
         # 4694 queries and turned a 2-second response into 160 seconds.
         qs = SKU.objects.filter(pk__in=examined)
-        if groups:
+        if groups is not None:
             qs = qs.filter(product_group__name__in=groups)
         for clause in (product_q.children if product_q is not None else []):
             name = str(next(iter(clause)))
@@ -1510,7 +1581,7 @@ def _carried_sku_rows(division, groups, snap, product_q=None):
     """Carried stock rows for one division, as (sku_id, qty, unit)."""
     from apps.stock.models import StockLevel
     qs = StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
-    if groups:
+    if groups is not None:
         qs = qs.filter(sku__product_group__name__in=groups)
     if product_q is not None:
         qs = qs.filter(product_q)
@@ -1577,7 +1648,7 @@ def division_api(request):
                                            warehouse__division=division)
                .filter(product_q if product_q is not None else Q(pk__gte=1))
                .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
-    if groups:
+    if groups is not None:
         by_unit = by_unit.filter(sku__product_group__name__in=groups)
     unit_sales = {}
     for u, q in by_unit.values('sku__unit_of_measure').annotate(q=Sum('quantity')).values_list(
@@ -1598,7 +1669,7 @@ def division_api(request):
                                       warehouse__division=division)
           .filter(product_q if product_q is not None else Q(pk__gte=1))
           .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
-    if groups:
+    if groups is not None:
         sq = sq.filter(sku__product_group__name__in=groups)
     if primary_unit:
         sq = sq.filter(sku__unit_of_measure=primary_unit)
@@ -1661,6 +1732,24 @@ def division_api(request):
     elif active_sel == '0':
         skus_all = [r for r in skus_all if not r['is_active']]
 
+    # Turnover threshold: a comparison plus a number, applied to the full set like
+    # every other selector. Both halves are required - a comparison with no value
+    # would otherwise silently mean "below zero" and empty the list.
+    turn_cmp = (request.GET.get('turn_cmp') or '').strip()
+    turn_val = (request.GET.get('turn_val') or '').strip()
+    if turn_cmp in ('<', '>') and turn_val:
+        try:
+            tv = float(turn_val)
+        except ValueError:
+            tv = None
+        if tv is not None:
+            if turn_cmp == '<':
+                skus_all = [r for r in skus_all
+                            if r.get('turnover') is not None and r['turnover'] < tv]
+            else:
+                skus_all = [r for r in skus_all
+                            if r.get('turnover') is not None and r['turnover'] > tv]
+
     if which == 'matrix':
         picked = [r for r in skus_all if r['in_matrix']]
     elif which == 'edited':
@@ -1710,7 +1799,7 @@ def division_api(request):
                                          warehouse__division=division)
              .filter(product_q if product_q is not None else Q(pk__gte=1))
              .filter(channel_q if channel_q is not None else Q(pk__gte=1)))
-    if groups:
+    if groups is not None:
         sales = sales.filter(sku__product_group__name__in=groups)
     clients = _clients_by_channel(sales, 0.05)
 
@@ -1756,6 +1845,7 @@ def division_api(request):
         'sku_total': len(skus_all),
         'sku_shown': len(skus),
         'groups_table': _group_table(rows_by_group_src, primary_unit, days or 1, end),
+        'turnover_histogram': _turnover_histogram(rows_by_group_src),
         'sku_filter_applied': which,
         'sku_filtered_total': len(picked),
         'summary': {

@@ -107,17 +107,6 @@
     </div>
 </div>
 
-<!-- ======================= ПРЕДУПРЕЖДЕНИЯ (ПРАВИЛА) ===================== -->
-<div id="alerts-box" class="bg-white rounded-lg shadow mb-4" style="display:none">
-    <div class="px-4 py-2.5 border-b flex items-center justify-between">
-        <h2 class="font-semibold text-sm">
-            <i class="fas fa-triangle-exclamation mr-1 text-amber-500"></i>Требует внимания
-        </h2>
-        <span class="text-xs text-gray-400">проверки по фиксированным порогам</span>
-    </div>
-    <ul class="divide-y divide-gray-100" id="alerts"></ul>
-</div>
-
 <!-- ============ ГРУППЫ: АССОРТИМЕНТ, ПРОДАЖИ, ЗАПАС ПО МЕСЯЦАМ ======== -->
 <div class="bg-white rounded-lg shadow mb-4">
     <div class="px-4 py-2.5 border-b flex items-center justify-between">
@@ -280,7 +269,6 @@
                     <option value="matrix">только из матрицы</option>
                     <option value="edited">с ручной правкой</option>
                     <option value="new">новинки</option>
-                    <option value="over">перезапас (&gt;5× СЗ)</option>
                     <option value="under">недозапас (&lt;0,2× СЗ)</option>
                 </select>
                 <select id="sku-active" class="border rounded px-2 py-1" title="Активный ассортимент по номенклатурному справочнику">
@@ -288,9 +276,27 @@
                     <option value="1">только активный</option>
                     <option value="0">только неактивный</option>
                 </select>
+                <label class="flex items-center gap-1 text-gray-600">
+                    <span>оборачиваемость</span>
+                    <select id="turn-cmp" class="border rounded px-1.5 py-1" title="Сравнение">
+                        <option value="lt">меньше</option>
+                        <option value="gt">больше</option>
+                    </select>
+                    <input type="number" id="turn-val" step="0.1" min="0" placeholder="значение"
+                           class="border rounded px-1.5 py-1 w-20">
+                </label>
             </div>
         </div>
         <div class="overflow-x-auto" id="sku-table" style="max-height:640px;overflow-y:auto"></div>
+    </div>
+
+    <!-- Оборачиваемость: сколько артикулов в каждом диапазоне -->
+    <div class="bg-white rounded-lg shadow mb-8">
+        <div class="px-4 py-2.5 border-b">
+            <h2 class="font-semibold text-sm">Оборачиваемость артикулов по номенклатурным группам</h2>
+            <p class="text-xs text-gray-400 mt-0.5" id="hist-note"></p>
+        </div>
+        <div class="overflow-x-auto" id="turnover-hist"></div>
     </div>
 </div><!-- /tabpane-div -->
 
@@ -313,6 +319,11 @@ const F = {
   clientShare: 0.05,
 };
 let DATA = null;
+// Which division→group rows of the overview table are expanded to their months.
+// Declared here rather than next to the alerts block: the group matrix owns it,
+// and deleting the alerts block took the declaration with it - leaving load()
+// throwing ReferenceError on every fetch.
+const openGroups = new Set();
 
 const NF = new Intl.NumberFormat('ru-RU');
 const NF1 = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:1, maximumFractionDigits:1});
@@ -434,6 +445,26 @@ function renderFilters(d){
       l.querySelector('input').onchange = () => { readChecks('grp'); };
       gl.appendChild(l);
     });
+    // Clicking a group name selects just that group. A list where "everything
+    // ticked" means "no filter" cannot express "only Гранит" without unticking
+    // eleven boxes, and unticking all twelve snaps back to everything - which is
+    // what the filter appeared to do a second after it was touched.
+    // Clicking a group name selects just that group. A list where "everything
+    // ticked" means "no filter" cannot express "only Гранит" without unticking
+    // eleven boxes, and unticking all twelve snapped back to everything.
+    //
+    // preventDefault matters: the name sits inside a <label>, so without it the
+    // browser toggles the box itself as well - the filter was set, the box was
+    // switched off by the click, and the follow-up render then cleared it again.
+    gl.addEventListener('click', e => {
+      const span = e.target.closest('span');
+      if (!span || !gl.contains(span)) return;
+      e.preventDefault();
+      const v = span.textContent.trim();
+      F.groups = (F.groups && F.groups.length === 1 && F.groups[0] === v) ? null : [v];
+      gl.querySelectorAll('input').forEach(i => { i.checked = F.groups ? i.value === v : true; });
+      load();
+    });
   }
   syncChecks('div', d.divisions_all, F.divisions);
   syncChecks('grp', d.groups_all, F.groups);
@@ -464,51 +495,16 @@ function readChecks(key){
   const box = document.getElementById(key === 'div' ? 'div-list' : 'grp-list');
   const checked = [...box.querySelectorAll('input:checked')].map(i => i.value);
   const all = [...box.querySelectorAll('input')].map(i => i.value);
-  // all ticked == no filter, so the UI stays simple and "select all" stays cheap
-  if (key === 'div') F.divisions = (checked.length === all.length) ? null : checked;
-  else F.groups = (checked.length === all.length) ? null : checked;
+  // All ticked means "no filter", which keeps "select all" cheap. Nothing ticked is
+  // NOT the same as all ticked: treating it as "no filter" is what made a filter
+  // appear to apply and then snap back to everything on the next render.
+  const pick = checked.length === all.length ? null : checked;
+  if (key === 'div') F.divisions = pick;
+  else F.groups = pick;
   load();
 }
 
 // --------------------------------------------------------------- alerts
-function renderAlerts(d){
-  const box = document.getElementById('alerts-box'), ul = document.getElementById('alerts');
-  if (!d.alerts || !d.alerts.length) { box.style.display='none'; return; }
-  const cls = { danger:'text-red-600', warn:'text-amber-600', info:'text-gray-500' };
-  const ic  = { danger:'fa-circle-exclamation', warn:'fa-triangle-exclamation', info:'fa-circle-info' };
-  // Guard every optional field: one missing key here used to raise a TypeError
-  // that left the whole page blank, so a rule must never be able to break it.
-  ul.innerHTML = d.alerts.map(a => {
-    const divs = a.divisions || [];
-    const canDrill = divs.length > 0;
-    return `
-    <li class="px-4 py-2 flex items-start gap-2 text-xs hover:bg-gray-50 ${canDrill ? 'cursor-pointer' : ''}"
-        data-code="${esc(a.code)}" data-div="${esc(divs[0] || '')}" data-n="${divs.length}">
-      <i class="fas ${ic[a.level] || 'fa-circle-info'} ${cls[a.level] || 'text-gray-500'} mt-0.5"></i>
-      <div class="flex-1">
-        <span class="${cls[a.level] || 'text-gray-500'} font-medium">${esc(a.title)}</span>
-        <span class="ml-2 text-gray-400">${esc(a.detail || '')}</span>
-      </div>
-      <span class="${cls[a.level] || 'text-gray-500'} font-semibold">${fmtInt(a.count)}</span>
-      ${canDrill
-        ? '<i class="fas fa-chevron-right text-gray-300 mt-0.5"></i>'
-        : '<i class="fas fa-minus text-gray-200 mt-0.5" title="список SKU недоступен"></i>'}
-    </li>`;
-  }).join('');
-  ul.querySelectorAll('li').forEach(li => {
-    li.onclick = () => {
-      if (Number(li.dataset.n) === 0) return;   // nothing to list
-      openDrill(li.dataset.code, li.dataset.div);
-    };
-  });
-  box.style.display = '';
-}
-
-// ------------------------------------------------------- divisions: cards/table
-
-// ------------- divisions -> groups -> months ------------------------------
-const openGroups = new Set();          // "division||group" keys that are expanded
-
 function renderGroupMatrix(d){
   const root = document.getElementById('gm-root');
   const data = d.group_months || [];
@@ -684,7 +680,11 @@ function renderGroupMatrix(d){
 
 // ===================== TAB 2: ONE DIVISION IN DETAIL ======================
 const D2 = { period:'12', from:null, to:null, division:'', groups:null, skuFilter:'all',
-              collections:null, years:null, series:'', channels:null };
+              collections:null, years:null, series:'', channels:null,
+              // set by clicking a group row of the division table, and by the
+              // turnover threshold; both are sent to the server so they apply to the
+              // full article set rather than to the single page that ships
+              groupFocus:null, activeSkuSel:'', turnCmp:'', turnVal:null };
 let DIV = null, dailyChart = null, stdChart = null;
 
 function renderDivPeriods(d){
@@ -741,6 +741,10 @@ function renderDivPeriods(d){
   document.getElementById('div-ch-count').textContent =
     (D2.channels ? D2.channels.length : (d.channels_all || []).length)
     + ' из ' + (d.channels_all || []).length;
+  const asel = document.getElementById('sku-active');
+  if (asel && asel.value !== (D2.activeSkuSel || '')) asel.value = D2.activeSkuSel || '';
+  const tsel = document.getElementById('sku-filter');
+  if (tsel && tsel.value !== D2.skuFilter) tsel.value = D2.skuFilter;
   stickySummary(D2);
   document.getElementById('div-grp-count').textContent =
     `${(D2.groups || d.groups_all).length} из ${d.groups_all.length}`;
@@ -767,6 +771,9 @@ function divQuery(){
   if (D2.channels) p.set('channels', D2.channels.join(','));
   p.set('sku_filter', D2.skuFilter);
   if (D2.activeSkuSel) p.set('sku_active', D2.activeSkuSel);
+  if (D2.turnCmp && D2.turnVal != null) {
+    p.set('turn_cmp', D2.turnCmp); p.set('turn_val', D2.turnVal);
+  }
   p.set('sort', skuSort.key);
   p.set('dir', skuSort.dir < 0 ? 'desc' : 'asc');
   return p.toString();
@@ -826,7 +833,7 @@ function renderDailyChart(d){
   };
 
   // Turnover is a ratio, not a quantity: written above each month rather than as
-  // another line. Definition: средние остатки месяца ÷ продажи месяца.
+  // another line. Definition: средние остатки месяца ÷ средние месячные продажи.
   // Both figures are for the SAME month - not the period's sales against one
   // month's balance, which is what produced meaningless numbers before.
   // Turnover of a warehouse: the month's sales divided by the stock it carried on
@@ -1092,6 +1099,52 @@ function renderGroupTable(d){
   });
 }
 
+/** Turnover bands, one row per product group. Turnover = stock at the end of the
+ *  period divided by the average monthly sales of the period, i.e. months of cover;
+ *  the bands step by one month up to twelve, past which the figure says only that
+ *  the article is not moving. */
+function renderTurnoverHist(d){
+  const rows = d.turnover_histogram || [];
+  const meta = rows.find(r => r.bands) || {};
+  const bands = meta.bands || [];
+  const noSales = meta.no_sales || 'нет продаж';
+  const data = rows.filter(r => !r.bands);
+  const note = document.getElementById('hist-note');
+  if (note) {
+    note.textContent = 'Оборачиваемость = остаток на конец периода ÷ средние месячные продажи '
+      + `за ${d.window.start} — ${d.window.end}. Читается как месяцы покрытия: 0,5 — половина `
+      + `месяца, 3 — три месяца. Шаг 1 месяц до 12; «${noSales}» — позиции без продаж, `
+      + 'у них показатель не считается.';
+  }
+  if (!data.length) {
+    document.getElementById('turnover-hist').innerHTML =
+      '<div class="px-4 py-6 text-center text-xs text-gray-400">Нет данных</div>';
+    return;
+  }
+
+  const head = '<tr class="border-b text-gray-500"><th class="px-2 py-1.5 text-left font-medium sticky left-0 bg-white">Группа</th>'
+    + bands.map(b => `<th class="px-1.5 py-1.5 text-right font-medium" title="${b} мес.">${b}</th>`).join('')
+    + `<th class="px-1.5 py-1.5 text-right font-medium" title="без продаж">${noSales}</th></tr>`;
+
+  const body = data.map(r => {
+    const isTotal = r.name === 'Итого';
+    const cls = isTotal ? 'bg-gray-50 border-t font-semibold' : 'border-b hover:bg-blue-50/40';
+    // Share of the row, so a band is readable as a share and not only as a count.
+    const cells = bands.concat([noSales]).map(b => {
+      const v = r.cells[b] || 0;
+      const sh = r.total ? (v / r.total) : 0;
+      const bg = v ? (isTotal ? 'bg-gray-200' : 'bg-blue-100') : '';
+      const strong = sh >= 0.25 ? 'font-semibold text-gray-800' : 'text-gray-500';
+      return `<td class="px-1.5 py-1 text-right ${strong} ${bg}"
+        title="${esc(r.name)}: ${v} из ${r.total}">${v ? fmtInt(v) : '<span class="text-gray-300">·</span>'}</td>`;
+    }).join('');
+    return `<tr class="${cls}"><td class="px-2 py-1 text-left sticky left-0 ${isTotal?'bg-gray-50':'bg-white'}">${esc(r.name)}</td>${cells}</tr>`;
+  }).join('');
+
+  document.getElementById('turnover-hist').innerHTML =
+    `<table class="min-w-full text-xs"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
 function renderSkuTable(d){
   const el = document.getElementById('sku-table');
   // Filtering and sorting happen on the server: the response carries one
@@ -1118,7 +1171,7 @@ function renderSkuTable(d){
           + ` чтобы увидеть остальные; всего позиций ${fmtInt(d.sku_total)})</span>` : '')
     + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
-    + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ продажи за период.`
+    + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ средние месячные продажи за период. Читается как месяцы покрытия: 0,5 — половина месяца, 3 — три месяца.`
     + ` Очень большое значение означает, что позиция почти закончилась, а не что она хорошо продаётся.`
 
     + `<br><b>Активный</b> — статус в номенклатурном справочнике. Расчёт охватывает и неактивные`
@@ -1180,6 +1233,7 @@ async function loadDivision(){
   const d = DIV;
   renderDivPeriods(d);
   renderGroupTable(d);
+  renderTurnoverHist(d);
   renderDailyChart(d);
   renderDivClients(d);
   renderSkuTable(d);
@@ -1247,6 +1301,26 @@ document.getElementById('sku-filter').onchange = e => {
   D2.skuFilter = e.target.value;
   loadDivision();
 };
+document.getElementById('sku-active').onchange = e => {
+  D2.activeSkuSel = e.target.value;      // '', '1' active only, '0' non-active only
+  loadDivision();
+};
+// Turnover threshold: both halves are needed before it means anything, so an empty
+// value waits rather than filtering on zero.
+function applyTurnoverFilter(){
+  const cmp = document.getElementById('turn-cmp').value;          // 'lt' | 'gt'
+  const raw = document.getElementById('turn-val').value.trim();
+  const v = parseFloat(raw);
+  // Both halves are required. A comparison with no number would otherwise mean
+  // "below zero" and quietly empty the list, so an empty box waits instead.
+  D2.turnCmp = (raw !== '' && !isNaN(v) && (cmp === 'lt' || cmp === 'gt'))
+    ? (cmp === 'lt' ? '<' : '>') : '';
+  D2.turnVal = D2.turnCmp ? v : null;
+  loadDivision();
+}
+document.getElementById('turn-cmp').onchange = applyTurnoverFilter;
+document.getElementById('turn-val').onchange = applyTurnoverFilter;
+document.getElementById('turn-val').onkeydown = e => { if (e.key === 'Enter') applyTurnoverFilter(); };
 document.querySelectorAll('[data-divall],[data-divnone]').forEach(b => {
   b.onclick = () => {
     const all = b.hasAttribute('data-divall');
@@ -1290,6 +1364,7 @@ function buildQuery(){
   if (F.period === 'custom' && F.from && F.to) { p.set('from', F.from); p.set('to', F.to); }
   if (F.divisions) p.set('divisions', F.divisions.join(','));
   if (F.groups) p.set('groups', F.groups.join(','));
+  else if (F.groups !== null) p.set('groups', '');   // explicitly nothing ticked
   if (F.collections) p.set('collections', F.collections.join(','));
   if (F.years) p.set('years', F.years.join(','));
   if (F.series) p.set('series', F.series);
@@ -1314,7 +1389,7 @@ async function load(){
   // Each block renders independently: if one throws the others still appear and
   // the broken one says so, instead of the page going completely empty.
   const blocks = [
-    ['filters', renderFilters], ['alerts', renderAlerts], ['group_matrix', renderGroupMatrix],
+    ['filters', renderFilters], ['group_matrix', renderGroupMatrix],
   ];
   blocks.forEach(([name, fn]) => {
     try { fn(d); }
