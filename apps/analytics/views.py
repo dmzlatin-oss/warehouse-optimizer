@@ -1258,7 +1258,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
     return out, sorted(units)
 
 
-def _monthly_standards(division, months, only_groups):
+def _monthly_standards(division, months, only_groups, product_q=None):
     """Safety stock, reorder point and maximum stock for each month of the window.
 
     A month is only filled in when a calculation actually covers it. There is no
@@ -1266,6 +1266,10 @@ def _monthly_standards(division, months, only_groups):
     its own date range) are matched to the months they cover, and a month with no
     matching run comes back empty - which the chart renders as a gap rather than
     as a flat line pretending to be a value.
+
+    The same product filters the rest of the tab applies - collection, collection year
+    and theme - narrow these totals too, so the lines answer the question the reader is
+    actually asking on the chart in front of them.
 
     On the overview tab this is not called: there the standards of the one chosen
     document are shown in the group table.
@@ -1329,6 +1333,14 @@ def _monthly_standards(division, months, only_groups):
                 qs = AssortmentStandard.objects.filter(task_id=run['id'])
                 if only_groups is not None:
                     qs = qs.filter(sku__product_group__name__in=only_groups)
+                # The standards lines follow the same cut as everything else on the
+                # tab. Without this they kept showing the whole division while the
+                # chart was filtered to one collection year - a line that visibly
+                # ignored the selection the reader had just made.
+                if product_q is not None:
+                    for clause in (product_q.children if product_q.__class__.__name__ == 'Q'
+                                   and not product_q.negated else [product_q]):
+                        qs = qs.filter(clause)
                 sums = {'ss': {}, 'rop': {}, 'mx': {}}
                 for r in (qs.values('sku__unit_of_measure')
                           .annotate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
@@ -1641,6 +1653,32 @@ def _carried_sku_rows(division, groups, snap, product_q=None):
 
 @login_required
 @access.division_required
+@access.division_required
+def series_suggest(request):
+    """Type-ahead over the «Серия» values.
+
+    There are 1367 distinct series across 29015 articles, so the browser cannot be
+    handed the list. The reader types a few letters and gets the matching names back,
+    each with how many articles carry it - choosing from a list beats retyping a
+    name exactly.
+
+    Matching is case-insensitive and substring-based, so "сп" finds "Специи" without
+    the reader having to remember the capitalisation.
+    """
+    from apps.nomenclature.models import SKU
+    from django.db.models import Count
+
+    q = (request.GET.get('q') or '').strip()
+    limit = min(int(request.GET.get('limit') or 20), 100)
+    qs = SKU.objects.exclude(series='').exclude(series__isnull=True)
+    if q:
+        qs = qs.filter(series__icontains=q)
+    rows = (qs.values('series').annotate(n=Count('id'))
+            .order_by('-n', 'series')[:limit])
+    return JsonResponse({'query': q,
+                         'results': [{'series': r['series'], 'sku_count': r['n']} for r in rows]})
+
+
 def division_api(request):
     """Everything for one division: daily series, standards, clients, SKU list.
 
@@ -1702,7 +1740,7 @@ def division_api(request):
         if u:
             unit_sales[u] = (_f(q) or 0.0)
     primary_unit = max(unit_sales, key=unit_sales.get) if unit_sales else (units[0] if units else None)
-    monthly_std = _monthly_standards(division, months, groups)
+    monthly_std = _monthly_standards(division, months, groups, product_q)
     # name the unit the monthly coverage is measured in
     for row in monthly_std:
         row['unit'] = primary_unit
@@ -1781,6 +1819,24 @@ def division_api(request):
     # Turnover threshold: a comparison plus a number, applied to the full set like
     # every other selector. Both halves are required - a comparison with no value
     # would otherwise silently mean "below zero" and empty the list.
+    # Stock volume threshold, same shape as the turnover one. The figure is the
+    # closing balance in the article's own unit, so it is compared against the same
+    # "stock" the table shows.
+    stock_cmp = (request.GET.get('stock_cmp') or '').strip()
+    stock_val = (request.GET.get('stock_val') or '').strip()
+    if stock_cmp in ('<', '>') and stock_val:
+        try:
+            sv = float(stock_val)
+        except ValueError:
+            sv = None
+        if sv is not None:
+            if stock_cmp == '<':
+                skus_all = [r for r in skus_all
+                            if (r.get('stock') or 0) < sv]
+            else:
+                skus_all = [r for r in skus_all
+                            if (r.get('stock') or 0) > sv]
+
     turn_cmp = (request.GET.get('turn_cmp') or '').strip()
     turn_val = (request.GET.get('turn_val') or '').strip()
     if turn_cmp in ('<', '>') and turn_val:

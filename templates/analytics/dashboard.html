@@ -290,6 +290,15 @@
                     <input type="number" id="turn-val" step="0.1" min="0" placeholder="значение"
                            class="border rounded px-1.5 py-1 w-20">
                 </label>
+                <label class="flex items-center gap-1 text-gray-600" title="Объём запаса в натуральных единицах">
+                    <span>объём запаса</span>
+                    <select id="stock-cmp" class="border rounded px-1.5 py-1">
+                        <option value="lt">меньше</option>
+                        <option value="gt">больше</option>
+                    </select>
+                    <input type="number" id="stock-val" step="100" min="0" placeholder="значение"
+                           class="border rounded px-1.5 py-1 w-24">
+                </label>
             </div>
         </div>
         <div class="overflow-x-auto" id="sku-table" style="max-height:640px;overflow-y:auto"></div>
@@ -439,6 +448,68 @@ function stickySummary(state, divisionsLabel){
   }
 }
 
+/** Type-ahead for «Серия». 1367 distinct names across 29015 articles, so the list is
+ *  searched server-side and the reader picks from what matches instead of retyping a
+ *  name exactly. Applies to both tabs. */
+function attachSeriesSuggest(inputId){
+  const inp = document.getElementById(inputId);
+  if (!inp || inp.dataset.suggestReady) return;
+  inp.dataset.suggestReady = '1';
+  inp.setAttribute('autocomplete', 'off');
+  inp.setAttribute('role', 'combobox');
+  inp.setAttribute('aria-expanded', 'false');
+
+  const box = document.createElement('div');
+  box.className = 'series-suggest hidden absolute left-0 right-0 mt-0.5 max-h-56 '
+                + 'overflow-y-auto bg-white border rounded shadow-lg text-xs z-50';
+  inp.parentElement.style.position = 'relative';
+  inp.parentElement.appendChild(box);
+
+  let items = [], active = -1, timer = null;
+
+  const close = () => { box.classList.add('hidden'); inp.setAttribute('aria-expanded','false'); };
+  const paint = () => {
+    if (!items.length) { close(); return; }
+    box.innerHTML = items.map((x, i) =>
+      `<div class="px-2 py-1 cursor-pointer ${i === active ? 'bg-blue-50' : 'hover:bg-blue-50'}"
+            data-i="${i}">${esc(x.series)} <span class="text-gray-400">· ${fmtInt(x.sku_count)} SKU</span></div>`
+    ).join('');
+    box.classList.remove('hidden');
+    inp.setAttribute('aria-expanded','true');
+    box.querySelectorAll('[data-i]').forEach(el => {
+      el.onmousedown = e => { e.preventDefault(); pick(Number(el.dataset.i)); };
+    });
+  };
+  const pick = (i) => {
+    if (i < 0 || !items[i]) return;
+    inp.value = items[i].series;
+    inp.dispatchEvent(new Event('change', {bubbles:true}));
+    items = []; close();
+  };
+
+  const search = () => {
+    const q = inp.value.trim();
+    if (!q) { items = []; close(); return; }
+    fetch('/api/series/?limit=20&q=' + encodeURIComponent(q), {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : {results:[]})
+      .then(d => { items = d.results || []; active = -1; paint(); })
+      .catch(() => {});
+  };
+
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 220);          // debounce: one request per pause
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active+1, items.length-1); paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active-1, 0); paint(); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(active >= 0 ? active : 0); }
+    else if (e.key === 'Escape') close();
+  });
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+  inp.addEventListener('focus', () => { if (items.length) paint(); });
+}
+
 function readProductFilters(state, ids, reload){
   const [collSel, yearSel, seriesInp] = ids;
   const coll = [...document.getElementById(collSel).selectedOptions].map(o => o.value);
@@ -533,6 +604,7 @@ function renderFilters(d){
   syncChecks('div', d.divisions_all, F.divisions);
   syncChecks('grp', d.groups_all, F.groups);
   fillProductFilters(d, ['coll-select','year-select','series-input','coll-count'], F);
+  attachSeriesSuggest('series-input');
   stickySummary(F);
   document.getElementById('div-count').textContent = `${d.divisions.length} из ${d.divisions_all.length}`;
   document.getElementById('grp-count').textContent = `${d.groups.length} из ${d.groups_all.length}`;
@@ -800,6 +872,7 @@ function renderDivPeriods(d){
   }
   gl.querySelectorAll('input').forEach(i => { i.checked = !D2.groups || D2.groups.includes(i.value); });
   fillProductFilters(d, ['div-coll-select','div-year-select','div-series-input','div-coll-count'], D2);
+  attachSeriesSuggest('div-series-input');
   const ch = document.getElementById('div-chan-select');
   if (!ch.dataset.ready) {
     ch.dataset.ready = '1';
@@ -843,6 +916,9 @@ function divQuery(){
   if (D2.activeSkuSel) p.set('sku_active', D2.activeSkuSel);
   if (D2.turnCmp && D2.turnVal != null) {
     p.set('turn_cmp', D2.turnCmp); p.set('turn_val', D2.turnVal);
+  }
+  if (D2.stockCmp && D2.stockVal != null) {
+    p.set('stock_cmp', D2.stockCmp); p.set('stock_val', D2.stockVal);
   }
   p.set('sort', skuSort.key);
   p.set('dir', skuSort.dir < 0 ? 'desc' : 'asc');
@@ -890,14 +966,17 @@ function renderDailyChart(d){
 
   // Standards are a monthly figure: each is drawn as a step across the days of its
   // month, so the daily axis and the monthly run coexist on one chart.
+  // Standards are drawn only for the months their own calculation covers. Carrying
+  // the previous value across - the obvious way to draw a stepped line - turned the
+  // whole chart into one flat line: a run covering twelve months filled every month,
+  // and the months with no run inherited the last known figure. A month with no
+  // calculation has to stay empty so the three periods read as three.
   const step = (key) => {
     const out = new Array(d.series.length).fill(null);
-    let cur = null;
     d.series.forEach((x, i) => {
       const m = byMonth[x.date.slice(0, 7)];
       const v = m ? (m[key] || {})[unit] : null;
-      if (v != null) cur = v;
-      out[i] = cur;
+      out[i] = (v == null) ? null : v;      // no carry-forward
     });
     return out;
   };
@@ -935,11 +1014,13 @@ function renderDailyChart(d){
       borderColor:'#a855f7', backgroundColor:'rgba(168,85,247,.06)', borderWidth:2,
       borderDash:[5,3], pointRadius:0, stepped:true, fill:true, order:4 },
     { type:'line', label:'Страховой запас', data: step('safety_stock'),
-      borderColor:'#059669', borderWidth:2.4, borderDash:[], pointRadius:0, stepped:true, order:3 },
+      borderColor:'#059669', borderWidth:2.4, borderDash:[], pointRadius:0, order:3,
+      spanGaps:false },
     { type:'line', label:'Максимальный запас', data: step('max_stock'),
       // Max stock sat 8px under the chart edge: a 1.4px dashed line up there reads
       // as a frame, not as data. Wider stroke plus headroom on the scale.
-      borderColor:'#7c3aed', borderWidth:2.2, borderDash:[9,5], pointRadius:0, stepped:true, order:2 },
+      borderColor:'#7c3aed', borderWidth:2.2, borderDash:[9,5], pointRadius:0, order:2,
+      spanGaps:false },
   ];
 
   // Turnover written above the middle day of each month.
@@ -1449,6 +1530,19 @@ function applyTurnoverFilter(){
   D2.turnVal = D2.turnCmp ? v : null;
   loadDivision();
 }
+// Stock volume threshold: same shape as the turnover one, on the closing balance.
+function applyStockFilter(){
+  const cmp = document.getElementById('stock-cmp').value;
+  const raw = document.getElementById('stock-val').value.trim();
+  const v = parseFloat(raw);
+  D2.stockCmp = (raw !== '' && !isNaN(v) && (cmp === 'lt' || cmp === 'gt'))
+    ? (cmp === 'lt' ? '<' : '>') : '';
+  D2.stockVal = D2.stockCmp ? v : null;
+  loadDivision();
+}
+document.getElementById('stock-cmp').onchange = applyStockFilter;
+document.getElementById('stock-val').onchange = applyStockFilter;
+document.getElementById('stock-val').onkeydown = e => { if (e.key === 'Enter') applyStockFilter(); };
 document.getElementById('turn-cmp').onchange = applyTurnoverFilter;
 document.getElementById('turn-val').onchange = applyTurnoverFilter;
 document.getElementById('turn-val').onkeydown = e => { if (e.key === 'Enter') applyTurnoverFilter(); };
