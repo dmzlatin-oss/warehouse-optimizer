@@ -110,7 +110,13 @@ def _data_window():
 def _resolve_period(request):
     """Period chosen by the user, clamped to what the data actually holds."""
     first, last = _data_window()
-    start, end = last - timedelta(days=364), last
+    # Default window: the last 12 calendar months, matching what the "12" button asks
+    # for. Previously 364 days, which produced a start date in the wrong month.
+    _y, _m = last.year, last.month - 11
+    while _m <= 0:
+        _m += 12
+        _y -= 1
+    start, end = date(_y, _m, 1), last
 
     raw = (request.GET.get('period') or '12').strip()
     months = None
@@ -126,7 +132,16 @@ def _resolve_period(request):
         except (ValueError, TypeError):
             months = 12
     if months:
-        start = end - timedelta(days=months * 30)
+        # Calendar months, not "months x 30 days". Twelve months back from
+        # 2026-06-30 is 2025-07-01 - a whole calendar year - while 360 days back is
+        # 2025-07-05, a window that starts and ends in the same day of the month and
+        # silently drops five days. The reader asking for "12 месяцев" means the
+        # calendar year, and the dashboard label says so.
+        y, m = end.year, end.month - (months - 1)
+        while m <= 0:
+            m += 12
+            y -= 1
+        start = date(y, m, 1)
     if start > end:
         start, end = end, start
     # never promise data that does not exist
@@ -1886,6 +1901,12 @@ def division_api(request):
             'daily_qty': daily,
             'coverage_days': (end_by_unit.get(primary_unit) / daily)
                              if daily and primary_unit else None,
+            # end_by_unit is summed over the calculation task's positions, the same
+            # set the group table and the band table are built from. Say so, because
+            # the division total over ALL positions holding stock is a different and
+            # larger number, and showing one under the heading "total" while the table
+            # below shows the other reads as a bug.
+            'stock_scope': 'позиции расчётного задания',
             'in_matrix': sum(1 for r in summary_skus if r['in_matrix']),
             'matrix_edits': sum(1 for r in summary_skus if r['matrix_edit']),
             'is_new': sum(1 for r in summary_skus if r['is_new']),

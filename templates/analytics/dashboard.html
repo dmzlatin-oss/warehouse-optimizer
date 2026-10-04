@@ -338,6 +338,28 @@ function fmtInt(v){ return (v===null||v===undefined||v==='') ? '—' : NF.format
 function fmt1(v){ return (v===null||v===undefined) ? '—' : NF1.format(v); }
 function fmt2(v){ return (v===null||v===undefined) ? '—' : NF2.format(v); }
 function fmtPct(v,d){ return (v===null||v===undefined) ? '—' : (v*100).toFixed(d===undefined?1:d)+'%'; }
+/** Dates as DD.MM.YYYY. The API speaks ISO; the reader sees the Russian form.
+ *  Accepts a full ISO string or a Date. */
+function fmtDate(s){
+  if (!s) return '—';
+  const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(s);
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+/** Same, with the year only when it differs from the reference year, so a window
+ *  that starts and ends in one year does not repeat it. */
+/** "2025-07" -> "07.2025", for axis ticks and month labels. */
+function fmtMonth(s){
+  const m = String(s||'').match(/^(\d{4})-(\d{2})/);
+  return m ? `${m[2]}.${m[1]}` : String(s||'');
+}
+function fmtDateShort(s, refYear){
+  if (!s) return '—';
+  const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(s);
+  return (refYear && m[1] !== String(refYear)) ? `${m[3]}.${m[2]}.${m[1]}` : `${m[3]}.${m[2]}`;
+}
+
 function fmtMoney(v){
   if (v===null||v===undefined) return '—';
   const a = Math.abs(v);
@@ -377,6 +399,23 @@ function fillProductFilters(d, ids, state){
   if (cc) {
     const n = state.collections ? state.collections.length : (d.collections_all || []).length;
     cc.textContent = n + ' из ' + (d.collections_all || []).length;
+  }
+}
+
+/** The overview tab and the division tab keep separate filter state by design -
+ *  but a product-group filter set on the overview is meant to apply to everything
+ *  below it, including the turnover-band table. Mirror it into D2 rather than
+ *  leaving the reader with two different groups in view at once. */
+function mirrorGroupsToDivision(){
+  D2.groups = F.groups;
+  const gl = document.getElementById('div-grp-list');
+  if (gl) gl.querySelectorAll('input').forEach(i => {
+    i.checked = !F.groups || F.groups.includes(i.value);
+  });
+  const c = document.getElementById('div-grp-count');
+  if (c && (DIV || window.DIV)) {
+    const all = (DIV.groups_all || []).length;
+    c.textContent = `${(D2.groups || DIV.groups_all || []).length} из ${all}`;
   }
 }
 
@@ -487,6 +526,7 @@ function renderFilters(d){
       const v = span.textContent.trim();
       F.groups = (F.groups && F.groups.length === 1 && F.groups[0] === v) ? null : [v];
       gl.querySelectorAll('input').forEach(i => { i.checked = F.groups ? i.value === v : true; });
+      mirrorGroupsToDivision();
       load();
     });
   }
@@ -524,7 +564,7 @@ function readChecks(key){
   // appear to apply and then snap back to everything on the next render.
   const pick = checked.length === all.length ? null : checked;
   if (key === 'div') F.divisions = pick;
-  else F.groups = pick;
+  else { F.groups = pick; mirrorGroupsToDivision(); }
   load();
 }
 
@@ -784,6 +824,7 @@ function readDivGroups(){
   const checked = [...box.querySelectorAll('input:checked')].map(i => i.value);
   const all = [...box.querySelectorAll('input')].map(i => i.value);
   D2.groups = (checked.length === all.length) ? null : checked;
+  F.groups = D2.groups;          // one selection, two tabs
   loadDivision();
 }
 
@@ -817,10 +858,10 @@ function renderDivSummary(d){
       <div class="text-[10px] text-gray-400">${sub || ''}</div>
     </div>`;
   document.getElementById('div-summary').innerHTML = [
-    card('Продажи за период', fmtInt(s.sales_qty) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : ''), `${d.window.start} — ${d.window.end}`),
+    card('Продажи за период', fmtInt(s.sales_qty) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : ''), `${fmtDate(d.window.start)} — ${fmtDate(d.window.end)}`),
     card('Выручка', fmtMoney(s.sales_revenue) + ' ₽', 'за период'),
     card('Остаток на конец', fmtInt(s.stock_by_unit[u]) + (u ? ` <span class="text-xs text-gray-400">(${esc(u)})</span>` : '—'),
-         `остатки на ${d.stock_date || '—'}`),
+         `остатки на ${fmtDate(d.stock_date)}`),
     // Stock is a balance with no channel attached, so dividing the whole balance
     // by one channel's sales would invent coverage - 420 days for DIY. The figure
     // is withheld when a channel filter is on, and the reason is shown instead.
@@ -875,7 +916,7 @@ function renderDailyChart(d){
   const monthStarts = [];
   d.series.forEach((x, i) => {
     const day = Number(x.date.slice(8, 10));
-    if (day === 1) monthStarts.push({ x: i, label: x.date.slice(0, 7) });
+    if (day === 1) monthStarts.push({ x: i, label: fmtMonth(x.date) });
   });
 
   // The balance is drawn in two parts: the active assortment, and the non-active
@@ -1050,8 +1091,8 @@ function renderGroupTable(d){
   const clearBtn = document.getElementById('btn-groups-clear');
   const tot = d.summary || {};
   if (note) {
-    note.textContent = `Продажи, выручка и остаток — итог за ${d.window.start} — ${d.window.end}; `
-      + `остаток на ${d.stock_date || '—'}. Оборачиваемость = остаток ÷ продажи за период. `
+    note.textContent = `Продажи, выручка и остаток — итог за ${fmtDate(d.window.start)} — ${fmtDate(d.window.end)}; `
+      + `остаток на ${fmtDate(d.stock_date)}. Оборачиваемость = остаток ÷ продажи за период. `
       + `Строка с несколькими единицами помечена «смеш.» — их нельзя складывать.`;
   }
   if (clearBtn) clearBtn.classList.toggle('hidden', !D2.groupFocus);
@@ -1086,7 +1127,7 @@ function renderGroupTable(d){
     }
     if (c.k === 'turnover') {
       return `<td class="px-2 py-1 text-right">${r.turnover==null?'—'
-        : `<span class="${r.turnover>3?'text-green-700 font-medium':'text-amber-700'}">${fmt2(r.turnover)}×</span>`}</td>`;
+        : `<span class="${turnoverClass(r.turnover, 2, 4)}">${fmt2(r.turnover)}×</span>`}</td>`;
     }
     return `<td class="px-2 py-1 text-right text-gray-700">${c.f(r[c.k])}</td>`;
   };
@@ -1132,6 +1173,17 @@ function renderGroupTable(d){
  *  period divided by the average monthly sales of the period, i.e. months of cover;
  *  the bands step by one month up to twelve, past which the figure says only that
  *  the article is not moving. */
+/** Turnover colour. The figure is months of cover (stock ÷ average monthly sales),
+ *  so a HIGH number is the problem, not the achievement: it means the stock sits for
+ *  that many months. Both tables had this the other way round, greening the slow
+ *  movers and ambering the fast ones. */
+function turnoverClass(v, warnAt, badAt){
+  if (v == null) return 'text-gray-300';
+  if (v >= badAt)   return 'text-red-700 font-semibold';    // lying still
+  if (v >= warnAt)  return 'text-amber-700';                // slow
+  return 'text-green-700';                                   // moving
+}
+
 function renderTurnoverHist(d){
   const all = d.turnover_histogram || [];
   const meta = all.find(r => r.is_meta) || {};
@@ -1146,7 +1198,7 @@ function renderTurnoverHist(d){
   const note = document.getElementById('hist-note');
   if (note) {
     note.textContent = 'Объём хранения в натуральных единицах: сколько лежит на складе по статьям '
-      + `с такой оборачиваемостью за ${d.window.start} — ${d.window.end}. `
+      + `с такой оборачиваемостью за ${fmtDate(d.window.start)} — ${fmtDate(d.window.end)}. `
       + 'Оборачиваемость = остаток на конец периода ÷ средние месячные продажи; читается как месяцы '
       + 'покрытия (0,5 — половина месяца, 3 — три месяца). Шаг 1 месяц до 12. Группы с несколькими '
       + 'единицами показаны отдельными строками: м2 и штуки складывать нельзя, поэтому итог тоже '
@@ -1172,10 +1224,20 @@ function renderTurnoverHist(d){
       const c = r.cells[b] || [0, 0];
       const v = c[0] || 0, n = c[1] || 0;
       if (!v) return `<td class="px-1.5 py-1 text-right text-gray-300">·</td>`;
-      const share = r.volume_total ? v / r.volume_total : 0;
-      const cls = b === openEnd ? 'text-amber-700 bg-amber-50 font-semibold'
-                : b === noSales ? 'text-red-700 bg-red-50'
-                : share >= 0.25 ? 'font-semibold text-gray-800' : 'text-gray-600';
+      // Colour follows the BAND, not the share: the reader's rule is that a longer
+      // cover is worse, so the shading has to run the same way. Before, intensity
+      // came from the share of volume, so a bright 0-1 cell could sit next to a pale
+      // 11-12 one and read backwards.
+      const idx = cols.indexOf(b);
+      let cls;
+      if (b === noSales)          cls = 'text-red-800 bg-red-100 font-semibold';
+      else if (b === openEnd)     cls = 'text-red-700 bg-red-50 font-semibold';
+      else if (idx >= 0 && idx >= 9) cls = 'text-amber-800 bg-amber-100 font-semibold';
+      else if (idx >= 0 && idx >= 6) cls = 'text-amber-700 bg-amber-50';
+      else if (idx >= 0 && idx >= 3) cls = 'text-gray-800 bg-yellow-50';
+      else                        cls = 'text-green-800 bg-green-50';
+      // Weight still carries the share: a large volume reads bold even in a good band.
+      if (r.volume_total && v / r.volume_total >= 0.25) cls += ' font-semibold';
       return `<td class="px-1.5 py-1 text-right ${cls}" title="${esc(r.name)}: ${fmtInt(v)} ${esc(r.unit)} · ${fmtInt(n)} SKU">${fmtVol(v)}</td>`;
     }).join('');
     const isMixed = false;
@@ -1235,7 +1297,7 @@ function renderSkuTable(d){
     + (d.sku_shown && d.sku_shown < d.sku_total
         ? ` <span class="text-amber-700">(загружено первых ${fmtInt(d.sku_shown)} — уточните отбор,`
           + ` чтобы увидеть остальные; всего позиций ${fmtInt(d.sku_total)})</span>` : '')
-    + `<br><b>Остаток</b> — на конец периода, снимок ${esc(d.stock_date || '—')}`
+    + `<br><b>Остаток</b> — на конец периода, снимок ${esc(fmtDate(d.stock_date))}`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ средние месячные продажи за период. Читается как месяцы покрытия: 0,5 — половина месяца, 3 — три месяца.`
     + ` Большое значение означает медленное движение: 3 — позиция лежит три месяца.`;
@@ -1248,9 +1310,9 @@ function renderSkuTable(d){
           : `<span class="${r.stock_ratio > 5 ? 'text-red-600 font-semibold' : r.stock_ratio < 0.2 ? 'text-amber-600' : ''}">${fmt1(r.stock_ratio)}×</span>`;
     }
     else if (c.key === 'turnover') {
-      // sales divided by the stock that was there - how many times it turned over
+      // months of cover: stock ÷ average monthly sales. High means slow, so red.
       v = r.turnover == null ? '—'
-          : `<span class="${r.turnover < 0.5 ? 'text-red-600 font-medium' : r.turnover > 4 ? 'text-green-700' : ''}">${fmt2(r.turnover)}×</span>`;
+          : `<span class="${turnoverClass(r.turnover, 2, 4)}">${fmt2(r.turnover)}×</span>`;
     }
     else if (c.key === 'is_active')
       v = r.is_active ? '<i class="fas fa-check text-green-600"></i>' : '<span class="text-gray-300">—</span>';
@@ -1452,7 +1514,7 @@ async function load(){
   openGroups.clear();   // rows belong to the previous window
 
   document.getElementById('dash-period').textContent =
-    `Период: ${d.window.start} — ${d.window.end} · остатки на ${d.stock_date || '—'} · `
+    `Период: ${fmtDate(d.window.start)} — ${fmtDate(d.window.end)} · остатки на ${fmtDate(d.stock_date)} · `
     + `подразделений: ${d.divisions.length} из ${d.divisions_all.length} · SKU: ${fmtInt(d.sku_total)}`;
 
   // Each block renders independently: if one throws the others still appear and
@@ -1477,6 +1539,7 @@ document.getElementById('btn-reset').onclick = () => {
   F.period='12'; F.from=null; F.to=null; F.divisions=null; F.groups=null;
   F.collections=null; F.years=null; F.series='';
   F.clientShare=0.05;
+  mirrorGroupsToDivision();
   document.getElementById('client-share').value='0.05';
   document.getElementById('drill').classList.add('hidden');
   openGroups.clear();
