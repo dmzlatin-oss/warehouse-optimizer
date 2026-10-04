@@ -54,6 +54,12 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
         <a href="{% url 'assortment:task_recalculate' task.pk %}" class="bg-orange-500 text-white px-3 py-1 rounded text-sm hover:bg-orange-600 ml-2" title="Пересчитать оптимизацию">
             <i class="fas fa-sync mr-1"></i> Пересчитать
         </a>
+        <a href="{% url 'assortment:task_core_significance' task.pk %}"
+           class="bg-teal-600 text-white px-3 py-1 rounded text-sm hover:bg-teal-700 ml-2"
+           onclick="return confirm('Рассчитать значимость артикулов? Это параллельный расчёт: матрица, нормативы и правки не изменятся. Займёт несколько минут.');"
+           title="Параллельный расчёт значимости: 12 вариантов матрицы с шагом 5%% от 95%% до 40%%. Матрица не изменяется">
+            <i class="fas fa-layer-group mr-1"></i> Рассчитать значимость
+        </a>
         <a href="{% url 'storage_standards:standards_from_assortment' task.pk %}" class="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700 ml-2">
             <i class="fas fa-calculator mr-1"></i> Нормативы
         </a>
@@ -83,6 +89,22 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 <!-- Column picker -->
 <div id="col-picker" class="hidden bg-white border border-t-0 rounded-b shadow-lg p-3 mb-1">
     <div class="flex flex-wrap gap-2" id="col-checkboxes"></div>
+</div>
+
+<!-- Core significance legend: the colour is the only place the reader learns what
+     the thresholds mean, so it sits above the table rather than in a tooltip. -->
+<div id="sig-legend" class="hidden px-3 py-2 bg-teal-50 border-t text-[11px] text-gray-600">
+    <b class="text-gray-700">Значимость</b> — параллельный расчёт, матрица не изменяется.
+    Показывает наименьший порог покрытия, при котором артикул ещё попадает в матрицу:
+    чем ниже порог, тем важнее позиция и тем ближе к ядру.
+    <span class="ml-1">
+        <span class="inline-block px-1.5 rounded bg-green-600 text-white font-semibold">&le;50%</span>
+        <span class="ml-1 inline-block px-1.5 rounded bg-green-400 text-green-950 font-semibold">51–70%</span>
+        <span class="ml-1 inline-block px-1.5 rounded bg-amber-300 text-amber-950">71–85%</span>
+        <span class="ml-1 inline-block px-1.5 rounded bg-red-400 text-white font-semibold">86–95%</span>
+        <span class="ml-2 text-gray-500">ядро → самый слабый</span>
+    </span>
+    <span class="ml-2 text-gray-500">Прочерк — расчёт значимости для этого документа ещё не выполнялся.</span>
 </div>
 
 <!-- Table -->
@@ -280,6 +302,7 @@ const ALL_COLUMNS = [
     { key: 'comment', label: 'Комментарий', sort: null, default: true },
     { key: 'selected', label: 'Матрица', sort: 'selected', default: true },
     { key: 'auto_selected', label: 'Авто-матрица', sort: 'auto_selected', default: true },
+    { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
     { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
     { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
     { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
@@ -513,6 +536,41 @@ function renderRow(r) {
         } else if (c.key === 'auto_selected') {
             // Frozen automatic calculation result — never changed by corrections.
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 text-center ${v ? 'text-green-700 font-bold' : 'text-red-400'}">${v ? '&#10003;' : '&#10007;'}</td>`;
+        } else if (c.key === 'core_significance') {
+            // Core significance: the LOWEST matrix target at which the article enters
+            // the matrix. Lower = more important, so the colour runs green (core) to
+            // red (only needed to close the last points of coverage).
+            //
+            // null means the parallel sweep has not been run for this document. That
+            // is not a value of 95 and not "unimportant" - it stays uncoloured with a
+            // dash, so a missing run is never mistaken for a weak article.
+            const sig = r.core_significance;
+            const base = r.core_significance_base;
+            let sigCls, sigTitle, sigTxt;
+            if (sig == null) {
+                sigCls = 'text-gray-300';
+                sigTxt = '&#8212;';
+                sigTitle = base
+                    ? 'Прогон значимости не выполнен'
+                    : 'Значимость не рассчитана';
+            } else {
+                // 40 -> core, 95 -> peripheral. Three bands rather than twelve shades:
+                // the reader needs core / significant / peripheral, not a colour
+                // ramp nobody can map back to a number.
+                if (sig <= 50)      { sigCls = 'bg-green-600 text-white font-semibold'; }
+                else if (sig <= 70) { sigCls = 'bg-green-400 text-green-950 font-semibold'; }
+                else if (sig <= 85) { sigCls = 'bg-amber-300 text-amber-950'; }
+                else                { sigCls = 'bg-red-400 text-white font-semibold'; }
+                sigTxt = sig + '%';
+                sigTitle = `Порог входа ${sig}%`
+                    + (base ? ` (база ${base}%)` : '')
+                    + (sig <= 50 ? ' — ядро матрицы'
+                       : sig <= 70 ? ' — значимый'
+                       : sig <= 85 ? ' — заметный'
+                       : ' — попадает только при высоком покрытии, самый слабый');
+            }
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}"
+                class="px-2 py-1 text-center ${sigCls}" title="${sigTitle}">${sigTxt}</td>`;
         } else if (c.key === 'name') {
             const txt = (v || '-');
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 max-w-[150px] truncate" title="${txt}">${txt.length > 30 ? txt.substring(0,30)+'...' : txt}</td>`;
@@ -549,6 +607,11 @@ function loadPage() {
                     catch (e) { console.error('renderRow failed for row', r, e); }
                 });
                 document.getElementById('loading').style.display = currentPage >= totalPages ? 'none' : '';
+                // The significance legend only earns its space once a sweep has
+                // actually scored something in this document.
+                if (data.rows.some(r => r.core_significance != null)) {
+                    document.getElementById('sig-legend')?.classList.remove('hidden');
+                }
                 const c = data.counts || {auto_selected: 0, selected: 0, grand: data.total};
                 document.getElementById('row-count').textContent = `${c.auto_selected} / ${c.selected} / ${c.grand}`;
                 currentPage++;
@@ -691,6 +754,34 @@ function applyFilterValues() {
     // f_selected / f_correction are applied by buildDynamicFilters() from filterValues.
 }
 
+/** Fold any column ALL_COLUMNS has gained since the settings were saved into the
+ *  saved lists. Without this a column added in a later release stays invisible for
+ *  everyone who already has saved settings - the stored list is a full replacement,
+ *  not a subset. Ordering follows ALL_COLUMNS so a new column lands next to its
+ *  neighbours instead of at the end.
+ */
+function adoptNewColumns(){
+    if (typeof ALL_COLUMNS === 'undefined' || !Array.isArray(ALL_COLUMNS)) return;
+    const known = ALL_COLUMNS.map(c => c.key);
+    const knownSet = new Set(known);
+
+    if (!Array.isArray(columnOrder) || !columnOrder.length) {
+        columnOrder = known.slice();
+    } else {
+        const kept = columnOrder.filter(k => knownSet.has(k));
+        const missing = known.filter(k => !columnOrder.includes(k));
+        columnOrder = missing.length ? known.filter(k => kept.includes(k) || missing.includes(k)) : kept;
+    }
+    if (!Array.isArray(visibleCols) || !visibleCols.length) {
+        visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
+    } else {
+        // default:true on a column the reader never saw means show it
+        for (const c of ALL_COLUMNS) {
+            if (c.default && !visibleCols.includes(c.key)) visibleCols.push(c.key);
+        }
+    }
+}
+
 function loadSettings() {
     return fetch(`/assortment/settings/${TASK_ID}/`)
         .then(r => r.json())
@@ -702,11 +793,13 @@ function loadSettings() {
                 if (s.column_widths && typeof s.column_widths === 'object') columnWidths = s.column_widths;
                 if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
                 if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
+                adoptNewColumns();
             } else {
                 loadLocalFallback();
+                adoptNewColumns();
             }
         })
-        .catch(() => loadLocalFallback());
+        .catch(() => { loadLocalFallback(); adoptNewColumns(); });
 }
 function loadLocalFallback() {
     try {

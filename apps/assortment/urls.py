@@ -24,6 +24,7 @@ urlpatterns = [
     path('<int:pk>/save_corrections/', views.task_save_corrections, name='task_save_corrections'),
     path('<int:pk>/delete/', views.task_delete, name='task_delete'),
     path('<int:pk>/recalculate/', views.task_recalculate, name='task_recalculate'),
+    path('<int:pk>/core-significance/', views.task_core_significance, name='task_core_significance'),
     path('<int:pk>/edit/', views.task_edit, name='task_edit'),
     path('<int:pk>/export/', views.task_export, name='task_export'),
     path('<int:pk>/export/download/', views.task_export_download, name='task_export_download'),

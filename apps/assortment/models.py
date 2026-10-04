@@ -72,6 +72,21 @@ class AssortmentResultItem(TimestampedModel):
     )
     selected = models.BooleanField(default=False, verbose_name='Включен в матрицу')
     auto_selected = models.BooleanField(default=False, verbose_name='Автоматический выбор')
+    # Core significance, read from a PARALLEL sweep of the matrix target (95..40 in
+    # steps of 5) that runs alongside the calculation and never touches it. Value is
+    # the LOWEST target at which the article enters the matrix: an article that makes
+    # it in at 40% is core and carries a large share of demand on its own, while one
+    # that only appears at 95% is interchangeable and is needed only to close the
+    # last few points of coverage. Lower = more important.
+    #
+    # Blank means the sweep has not been run for this document yet - which is the
+    # normal case, and must not be mistaken for "unimportant".
+    core_significance = models.PositiveSmallIntegerField(
+        null=True, blank=True, default=None,
+        verbose_name='Значимость (порт входа в матрицу, %)')
+    core_significance_base = models.PositiveSmallIntegerField(
+        null=True, blank=True, default=None,
+        verbose_name='Значимость: база покрытия (%)')
     demand_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Значение спроса')
     demand_share = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='Доля спроса (%)')
     comment = models.CharField(max_length=500, blank=True, default='', verbose_name='Комментарий')

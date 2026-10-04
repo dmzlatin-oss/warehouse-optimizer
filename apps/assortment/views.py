@@ -185,6 +185,13 @@ def task_detail_api(request, pk):
             'comment': (item.result_item.comment if item.result_item else '') or '',
             'selected': bool(item.result_item.selected) if item.result_item else False,
             'auto_selected': bool(item.result_item.auto_selected) if item.result_item else False,
+            # Core significance: the lowest matrix target at which the article enters.
+            # Null means the parallel sweep has not been run for this document - which
+            # is not the same as "unimportant", so the UI must not colour it.
+            'core_significance': (item.result_item.core_significance
+                                  if item.result_item else None),
+            'core_significance_base': (item.result_item.core_significance_base
+                                       if item.result_item else None),
         }
 
     rows = [build_row(item) for item in all_items]
@@ -236,6 +243,11 @@ def task_detail_api(request, pk):
         'abc_div': lambda r: r['abc_div'], 'abc_comp': lambda r: r['abc_comp'],
         'orders': lambda r: r['orders'], 'clients': lambda r: r['clients'],
         'selected': lambda r: r['selected'],
+        # Significance sorts so that "not scored yet" lands at the bottom in both
+        # directions instead of interleaving: null carries no rank, and a reader
+        # sorting by core should see the core first, not the missing data.
+        'core_significance': lambda r: (0 if r['core_significance'] is None
+                                        else 1, r['core_significance'] or 0),
     }
     if sort in sort_dirs:
         rows.sort(key=sort_dirs[sort], reverse=(order == 'desc'))
@@ -491,6 +503,42 @@ def task_recalculate(request, pk):
     run_assortment_optimization_task(task.id)
 
     messages.success(request, 'Оптимизация пересчитана. Нормативы обнулены.')
+    return redirect('assortment:task_detail', pk=task.pk)
+
+
+@login_required
+def task_core_significance(request, pk):
+    """Start the parallel core-significance sweep for one document.
+
+    Deliberately separate from task_recalculate: the calculation itself must not be
+    disturbed. This writes only the core_significance fields and never touches
+    selected / auto_selected / the standards.
+
+    Runs synchronously, like task_recalculate, so no worker is required. Twelve
+    targets across four business lines takes a few minutes on the large divisions,
+    which is why the button says so.
+    """
+    task = get_object_or_404(AssortmentTask, pk=pk)
+    if not _owns_task(request.user, task):
+        return _forbidden(pk)
+    if task.status == 'running':
+        messages.error(request, 'Оптимизация по этой задаче выполняется, дождитесь окончания')
+        return redirect('assortment:task_detail', pk=task.pk)
+
+    from .significance import run_core_significance_task
+    outcome = run_core_significance_task(task.id)
+
+    status = outcome.get('status')
+    if status == 'success':
+        messages.success(
+            request,
+            f'Значимость рассчитана: {outcome["scored"]} из {outcome["items"]} позиций '
+            f'получили порог входа.')
+    elif status == 'error':
+        messages.error(request, f'Не удалось рассчитать значимость: {outcome.get("error")}')
+    else:
+        messages.warning(request, 'Расчёт значимости не выполнен.')
+
     return redirect('assortment:task_detail', pk=task.pk)
 
 
