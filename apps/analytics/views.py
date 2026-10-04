@@ -1297,26 +1297,41 @@ def _monthly_standards(division, months, only_groups, product_q=None):
     def _covering(month):
         """Which run represents this month.
 
-        Several runs usually cover the same month - Балт и СПб has three periods
-        (61: 2025-05..2026-04, 60: 2025-06..2026-05, 66: 2025-07..2026-06) and the
-        last one spans all twelve months of the default window. Picking by id gave
-        the same run for every month, which is exactly the flat line the reader
-        saw, and hid the fact that the older calculations say something different.
+        The runs overlap almost completely - Балт и СПб has 61 (2025-05..2026-04),
+        60 (2025-06..2026-05) and 58 (2025-07..2026-06), all twelve-month windows
+        shifted by a month - so nearly every month is covered by all three and the
+        totals genuinely differ between them (Гранит alone: 65844 / 68967 / 66469).
 
-        So a month takes the run whose own period ENDS on or after that month: the
-        newest view that is genuinely about it. 2025-05 and 2025-06 then show runs
-        61 and 60, and only the months the longest run reaches show 66.
+        They are twelve-month windows shifted a month apart, each one the reading of
+        its own period. Choosing by id, by date created, or by latest period end all
+        collapse to the same run for every month - that is the flat line.
+
+        A month reads from the window that reaches farthest back while still covering
+        it, so consecutive months step through the available calculations.
         """
         y, mo = int(month[:4]), int(month[5:7])
         first = f"{y:04d}-{mo:02d}-01"
         last = f"{y:04d}-{mo:02d}-{_cal.monthrange(y, mo)[1]:02d}"
-        ends = [r for r in runs if r['from'] <= last and r['to'] >= last]
-        if ends:
-            # newest by the period end, then by id
-            return max(ends, key=lambda r: (r['to'], r['id']))
-        covering = [r for r in runs if r['from'] <= first and r['to'] >= first]
+        # A month reads from the run that covers it and reaches FARTHEST into the
+        # past - the longest view of history that still includes the month. The runs
+        # are twelve-month windows shifted by a month each (Екатеринбург: 70 ends
+        # 31.03.2026, 64 ends 30.04, 63 ends 31.05, 62 ends 30.06), so picking the
+        # earliest start makes each month step through them: March reads 70, April
+        # 64, May 63, June 62 - four different levels, as the reader expects.
+        #
+        # Picking the newest run instead collapsed every month onto the one with the
+        # latest end date, which is why the line was flat.
+        covering = [r for r in runs if r['from'] <= first and r['to'] >= last]
         if covering:
-            return max(covering, key=lambda r: (r['to'], r['id']))
+            return min(covering, key=lambda r: (r['from'], r['id']))
+        # The month is newer than every window that reaches back that far: fall back
+        # to the run that starts latest, i.e. the closest view of it.
+        partial = [r for r in runs if r['from'] <= last and r['to'] >= last]
+        if partial:
+            return max(partial, key=lambda r: (r['from'], r['id']))
+        touching = [r for r in runs if r['from'] <= first and r['to'] >= first]
+        if touching:
+            return max(touching, key=lambda r: (r['to'], r['id']))
         return None
 
     cache = {}
@@ -1740,7 +1755,15 @@ def division_api(request):
         if u:
             unit_sales[u] = (_f(q) or 0.0)
     primary_unit = max(unit_sales, key=unit_sales.get) if unit_sales else (units[0] if units else None)
-    monthly_std = _monthly_standards(division, months, groups, product_q)
+    group_focus = (request.GET.get('group_focus') or '').strip()
+    # Clicking a group row focuses that group. It has to reach the standards too -
+    # computed separately, they were left showing the whole division while the table
+    # below showed one group, and the reader saw the same numbers in two places that
+    # were supposed to agree.
+    std_groups = list(groups) if groups is not None else None
+    if group_focus:
+        std_groups = [group_focus]
+    monthly_std = _monthly_standards(division, months, std_groups, product_q)
     # name the unit the monthly coverage is measured in
     for row in monthly_std:
         row['unit'] = primary_unit
@@ -1806,7 +1829,6 @@ def division_api(request):
     # the full set, for the same reason as every other filter: the response carries
     # one page, so narrowing it in the browser would filter the page and present it
     # as the group.
-    group_focus = (request.GET.get('group_focus') or '').strip()
     if group_focus:
         skus_all = [r for r in skus_all if (r.get('group') or '(без группы)') == group_focus]
 
