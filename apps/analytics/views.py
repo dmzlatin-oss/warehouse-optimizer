@@ -1261,11 +1261,16 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
 def _monthly_standards(division, months, only_groups, product_q=None):
     """Safety stock, reorder point and maximum stock for each month of the window.
 
-    A month is only filled in when a calculation actually covers it. There is no
-    per-month record inside one run, so the three runs in the database (each with
-    its own date range) are matched to the months they cover, and a month with no
-    matching run comes back empty - which the chart renders as a gap rather than
-    as a flat line pretending to be a value.
+    A month carries a value only when a calculation's period ENDS in it. There is no
+    month-by-month record inside one run - the standards table holds a single
+    safety_stock / reorder_point / max_stock per article with no month attached - so
+    each run speaks for exactly one month, the one it concludes. Балт и СПб therefore
+    has three months of standards (2026-04, 05, 06) and Екатеринбург four (2026-03
+    .. 06); every other month comes back empty and the chart draws a gap.
+
+    Spreading a run across the twelve months of its window used to look reasonable
+    and was wrong: it gave months a figure that was calculated for a different period,
+    and the reader could not reconcile March 2026 showing a value in July 2025.
 
     The same product filters the rest of the tab applies - collection, collection year
     and theme - narrow these totals too, so the lines answer the question the reader is
@@ -1309,29 +1314,20 @@ def _monthly_standards(division, months, only_groups, product_q=None):
         A month reads from the window that reaches farthest back while still covering
         it, so consecutive months step through the available calculations.
         """
-        y, mo = int(month[:4]), int(month[5:7])
-        first = f"{y:04d}-{mo:02d}-01"
-        last = f"{y:04d}-{mo:02d}-{_cal.monthrange(y, mo)[1]:02d}"
-        # A month reads from the run that covers it and reaches FARTHEST into the
-        # past - the longest view of history that still includes the month. The runs
-        # are twelve-month windows shifted by a month each (Екатеринбург: 70 ends
-        # 31.03.2026, 64 ends 30.04, 63 ends 31.05, 62 ends 30.06), so picking the
-        # earliest start makes each month step through them: March reads 70, April
-        # 64, May 63, June 62 - four different levels, as the reader expects.
+        # A run produces ONE set of standards for its whole period: there is no
+        # month-by-month history inside a calculation, and AssortmentStandard stores
+        # a single safety_stock / reorder_point / max_stock per article with no month
+        # attached. So the only month a run may be drawn at is the month its period
+        # ENDS in - the point the standards describe.
         #
-        # Picking the newest run instead collapsed every month onto the one with the
-        # latest end date, which is why the line was flat.
-        covering = [r for r in runs if r['from'] <= first and r['to'] >= last]
-        if covering:
-            return min(covering, key=lambda r: (r['from'], r['id']))
-        # The month is newer than every window that reaches back that far: fall back
-        # to the run that starts latest, i.e. the closest view of it.
-        partial = [r for r in runs if r['from'] <= last and r['to'] >= last]
-        if partial:
-            return max(partial, key=lambda r: (r['from'], r['id']))
-        touching = [r for r in runs if r['from'] <= first and r['to'] >= first]
-        if touching:
-            return max(touching, key=lambda r: (r['to'], r['id']))
+        # Spreading one run's figure across all twelve months of its window was
+        # invention, and it is what the reader caught: Екатеринбург showed March 2026
+        # values back through July 2025. With this rule each run contributes exactly
+        # one month, so Балт и СПб has three and Екатеринбург four (2026-03 .. 06),
+        # every one of them at a different level, and everything else is empty.
+        hit = [r for r in runs if r['to'][:7] == month]
+        if hit:
+            return max(hit, key=lambda r: r['id'])
         return None
 
     cache = {}
