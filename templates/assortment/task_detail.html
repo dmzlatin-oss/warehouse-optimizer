@@ -100,6 +100,19 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
     </span>
     <span class="ml-2 text-gray-500">Прочерк — расчёт не отнёс артикул ни к одному порогу.</span>
 </div>
+<div class="help-container mt-2 flex items-center gap-2">
+  <button type="button" class="help-button text-gray-500 hover:text-gray-700" onclick="this.nextElementSibling.classList.toggle('hidden');">
+    <i class="fas fa-question-circle"></i>
+  </button>
+  <div class="help-content hidden mt-2 p-3 bg-gray-50 rounded border max-w-xs">
+    This document shows the assortment optimization results for the selected task.
+    The significance field is calculated together with the matrix. No separate run is needed.
+    The significance field shows the lowest coverage threshold (in percent) at which the item is still in the matrix.
+    A lower threshold means the item is more important (closer to the core).
+    The threshold is calculated from the same order data used for the matrix. Only the channels selected in the task are used.
+    The document also shows if the item is in the auto-selected matrix, the selected matrix, and other attributes.
+    You can show or hide any field by using the column selector above the table.
+</div>
 
 <!-- Table -->
 <div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
