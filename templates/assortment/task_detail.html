@@ -12,6 +12,11 @@
 th.col-draggable { cursor: grab; }
 th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
 th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
+
+.help-popover {
+  min-width: 320px;
+  max-width: 480px;
+}
 </style>
 {% endblock %}
 
@@ -100,21 +105,25 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
     </span>
     <span class="ml-2 text-gray-500">Прочерк — расчёт не отнёс артикул ни к одному порогу.</span>
 </div>
-<div class="help-container mt-2 flex items-center gap-2">
-  <button type="button" class="help-button text-gray-500 hover:text-gray-700" onclick="this.nextElementSibling.classList.toggle('hidden');">
+<div class="help-container relative inline-block">
+  <button type="button" class="help-button text-gray-500 hover:text-gray-700" onclick="toggleHelpPopover(event)" aria-label="Показать справку">
     <i class="fas fa-question-circle"></i>
   </button>
-  <div class="help-content hidden mt-2 p-3 bg-gray-50 rounded border max-w-xs">
-    This document shows the assortment optimization results for the selected task.
-    The significance field is calculated together with the matrix. No separate run is needed.
-    The significance field shows the lowest coverage threshold (in percent) at which the item is still in the matrix.
-    A lower threshold means the item is more important (closer to the core).
-    The threshold is calculated from the same order data used for the matrix. Only the channels selected in the task are used.
-    The document also shows if the item is in the auto-selected matrix, the selected matrix, and other attributes.
-    You can show or hide any field by using the column selector above the table.
-</div>
-
-<!-- Table -->
+  <div id="help-popover" class="help-popover hidden absolute z-50 mt-2 p-4 bg-white rounded-lg shadow-xl border max-w-md">
+    <button type="button" class="absolute top-2 right-2 text-gray-400 hover:text-gray-600" onclick="closeHelpPopover()">
+      <i class="fas fa-times"></i>
+    </button>
+    <div class="text-sm text-gray-700 leading-relaxed">
+      Этот документ показывает результаты оптимизации ассортимента для выбранной задачи.
+Поле «Значимость» рассчитывается вместе с матрицей. Отдельного запуска не требуется.
+Поле «Значимость» показывает наименьший порог покрытия (в процентах), при котором артикул ещё входит в матрицу.
+Чем ниже порог, тем важнее позиция (ближе к ядру).
+Порог рассчитывается из тех же данных по заказам, что и матрица. Используются только каналы, выбранные в задаче.
+Документ также показывает, входит ли артикул в авто-матрицу, выбранную матрицу и другие атрибуты.
+Вы можете показывать или скрывать любое поле с помощью селектора колонок над таблицей.
+    </div>
+  </div>
+</div><!-- Table -->
 <div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
 <div class="bg-white rounded-b shadow h-full">
     <div id="table-container" class="h-full overflow-y-auto">
@@ -1072,3 +1081,28 @@ loadStockChart();
 </script>
 {% endif %}
 {% endblock %}
+<script>
+function toggleHelpPopover(event) {
+  event.stopPropagation();
+  const popover = document.getElementById('help-popover');
+  if (popover) {
+    popover.classList.toggle('hidden');
+  }
+}
+
+function closeHelpPopover() {
+  const popover = document.getElementById('help-popover');
+  if (popover) {
+    popover.classList.add('hidden');
+  }
+}
+
+// Close popover when clicking outside
+document.addEventListener('click', function(event) {
+  const popover = document.getElementById('help-popover');
+  const button = document.querySelector('.help-button');
+  if (popover && !popover.contains(event.target) && !button.contains(event.target)) {
+    popover.classList.add('hidden');
+  }
+});
+</script>
