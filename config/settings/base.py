@@ -164,6 +164,10 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# Data directory for external files (xlsx, csv, etc.)
+# In Docker: set DATA_DIR=/app/Data and mount host directory
+DATA_DIR = os.environ.get('DATA_DIR', BASE_DIR / 'Data')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Custom User Model

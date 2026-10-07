@@ -1,7 +1,194 @@
-# Инструкция по деплою Warehouse Optimizer на Windows Server
+# Инструкция по деплою Warehouse Optimizer
 
-> **Важно:** проект работает на **SQLite** (файл БД), **whitenoise** (статика), **waitress** (WSGI-сервер).
-> **Redis и PostgreSQL НЕ нужны** — Celery работает в синхронном режиме.
+> **Рекомендуемый способ:** Docker Compose (PostgreSQL + Redis + Celery + Gunicorn + Nginx).
+> **Альтернатива:** Windows Server без Docker (см. раздел 15).
+
+---
+
+## Часть A. Деплой через Docker Compose (рекомендуется)
+
+### A1. Требования к серверу
+
+| Параметр | Минимум |
+|---|---|
+| ОС | Linux (Ubuntu 20.04+ / Debian 11+) |
+| Docker | 20.10+ |
+| Docker Compose | 2.0+ |
+| Порты | 80 (HTTP), 443 (HTTPS) |
+| Диск | 10 ГБ (зависит от объёма данных) |
+| RAM | 2 ГБ |
+
+### A2. Установка Docker
+
+```bash
+# Ubuntu / Debian
+sudo apt update
+sudo apt install -y docker.io docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+# Перелогиньтесь для применения группы docker
+```
+
+### A3. Клонирование проекта
+
+```bash
+git clone <URL-репозитория> /opt/warehouse_optimizer
+cd /opt/warehouse_optimizer
+```
+
+### A4. Настройка окружения
+
+```bash
+cp .env.example .env
+```
+
+Отредактируйте `.env`:
+
+```ini
+# Обязательные параметры
+DJANGO_SECRET_KEY=<сгенерируйте-длинный-случайный-ключ>
+DB_PASSWORD=<надёжный-пароль>
+ALLOWED_HOSTS=<домен-или-ip-сервера>
+
+# Для HTTP (без SSL)
+SESSION_COOKIE_SECURE=0
+CSRF_COOKIE_SECURE=0
+
+# Для HTTPS (с SSL)
+SESSION_COOKIE_SECURE=1
+CSRF_COOKIE_SECURE=1
+```
+
+Генерация ключа:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+```
+
+### A5. Подготовка данных
+
+```bash
+mkdir -p /opt/warehouse_optimizer/Data
+# Скопируйте файлы данных (xlsx, csv) в /opt/warehouse_optimizer/Data
+```
+
+### A6. Права доступа
+
+```bash
+chmod -R 755 /opt/warehouse_optimizer/Data
+chmod 600 /opt/warehouse_optimizer/.env
+```
+
+### A7. Запуск
+
+```bash
+docker-compose up -d --build
+```
+
+### A8. Проверка статуса
+
+```bash
+docker-compose ps
+```
+
+Должны быть запущены:
+- `db` — PostgreSQL
+- `redis` — Redis
+- `web` — Django + Gunicorn
+- `celery` — Celery worker
+- `celery-beat` — Celery beat
+
+### A9. Проверка логов
+
+```bash
+docker-compose logs -f web
+docker-compose logs -f celery
+```
+
+### A10. Создание суперпользователя
+
+```bash
+docker-compose exec web python manage.py createsuperuser
+```
+
+### A11. Проверка работы
+
+Откройте в браузере: `http://<IP-сервера>`
+
+### A12. Импорт данных
+
+```bash
+# Импорт продаж
+docker-compose exec web python manage.py import_sales /app/Data/продажи.xlsx
+
+# Импорт остатков
+docker-compose exec web python manage.py import_stock /app/Data/остатки.xlsx
+
+# Импорт складов
+docker-compose exec web python manage.py import_warehouses /app/Data/склады.xlsx
+```
+
+### A13. Обновление приложения
+
+```bash
+cd /opt/warehouse_optimizer
+git pull
+docker-compose down
+docker-compose up -d --build
+```
+
+### A14. Резервное копирование
+
+```bash
+# Бэкап базы данных
+docker-compose exec db pg_dump -U warehouse_user warehouse_optimizer > backup_$(date +%Y%m%d).sql
+
+# Бэкап файлов данных
+tar -czf data_backup_$(date +%Y%m%d).tar.gz /opt/warehouse_optimizer/Data/
+```
+
+### A15. Устранение неполадок
+
+```bash
+# Контейнер не запускается
+docker-compose logs <service-name>
+
+# Проблемы с правами доступа к данным
+chmod -R 755 /opt/warehouse_optimizer/Data
+
+# Сброс пароля администратора
+docker-compose exec web python manage.py changepassword admin
+
+# Перезапуск всех сервисов
+docker-compose restart
+
+# Остановка всех сервисов
+docker-compose down
+```
+
+### A16. Мониторинг
+
+```bash
+# Проверка состояния контейнеров
+docker-compose ps
+docker stats
+
+# Просмотр логов в реальном времени
+docker-compose logs -f
+```
+
+### A17. Безопасность
+
+- Регулярно меняйте пароли в `.env` (`DB_PASSWORD`, `DJANGO_SECRET_KEY`)
+- Для production настройте SSL через Let's Encrypt
+- Откройте только необходимые порты (80, 443)
+
+---
+
+## Часть B. Деплой на Windows Server без Docker
+
+> **Важно:** проект работает на **PostgreSQL** (через `DATABASE_URL`), **whitenoise** (статика), **waitress** (WSGI-сервер).
+> **Redis и Celery** — для фоновых расчётов (опционально).
 
 ---
 
