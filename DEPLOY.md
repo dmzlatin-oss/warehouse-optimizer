@@ -232,6 +232,7 @@ docker-compose ps
 - `web` — Django + Gunicorn
 - `celery` — Celery worker
 - `celery-beat` — Celery beat
+- `nginx` — веб-сервер (точка входа, порт 80)
 
 ### A9. Проверка логов
 
