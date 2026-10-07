@@ -67,10 +67,89 @@ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 
 ### A5. Подготовка данных
 
+Файлы данных (xlsx, csv) **не копируются в образ** — они монтируются с хоста
+как отдельная папка. Так их можно обновлять без пересборки контейнера.
+
 ```bash
 mkdir -p /opt/warehouse_optimizer/Data
-# Скопируйте файлы данных (xlsx, csv) в /opt/warehouse_optimizer/Data
 ```
+
+Скопируйте файлы данных в `/opt/warehouse_optimizer/Data`, сохранив структуру
+подпапок, как в примерах команд импорта:
+
+```
+/opt/warehouse_optimizer/Data/
+├── Warehauses.xlsx          # склады
+├── ENS.xlsx                 # номенклатура
+├── Sales/
+│   └── Balt.xlsx            # продажи
+└── Stock/
+    └── Balt stock.xlsx      # остатки
+```
+
+### A5.1 Как связаны папка на хосте и папка в контейнере
+
+В `docker-compose.yml` заданы две вещи, которые должны совпадать:
+
+```yaml
+volumes:
+  - ./Data:/app/Data        # слева — папка на хосте, справа — путь в контейнере
+environment:
+  - DATA_DIR=/app/Data      # приложение читает файлы отсюда
+```
+
+Правила:
+
+- **Левая часть** (`./Data`) — путь на сервере, относительно `docker-compose.yml`.
+  Можно указать абсолютный: `/opt/warehouse_optimizer/Data:/app/Data`.
+- **Правая часть** (`/app/Data`) — путь внутри контейнера. Он должен совпадать
+  со значением `DATA_DIR`.
+- **Папка на хосте должна существовать до запуска.** Если её нет, Docker создаст
+  пустую папку от имени `root` — тогда импорт не найдёт файлы, а записать в неё
+  из-под обычного пользователя не получится.
+- **Права доступа.** Контейнер работает от пользователя `root` в этом образе,
+  поэтому файлы должны быть доступны на чтение: `chmod -R 755 Data`.
+
+### A5.2 Проверка, что папка видна внутри контейнера
+
+После запуска:
+
+```bash
+# Список файлов, как их видит приложение
+docker-compose exec web ls -la /app/Data
+
+# Проверка, что DATA_DIR задан верно
+docker-compose exec web python -c "from django.conf import settings; print(settings.DATA_DIR)"
+```
+
+Обе команды должны показать ваши файлы и `/app/Data` соответственно.
+
+### A5.3 Обновление файлов данных
+
+```bash
+# Просто положите новый файл в папку на хосте — перезапуск не нужен
+cp новый_файл.xlsx /opt/warehouse_optimizer/Data/Sales/Balt.xlsx
+
+# Запустите импорт
+docker-compose exec web python manage.py import_sales "Sales/Balt.xlsx" --warehouse-id 1
+```
+
+### A5.4 Windows-хост (Docker Desktop)
+
+Если Docker Desktop работает на Windows, а файлы лежат на диске `E:`, путь
+в `docker-compose.yml` пишется так:
+
+```yaml
+volumes:
+  - E:/warehouse/Data:/app/Data
+```
+
+Нюансы Windows:
+
+- Диск должен быть **разделён с Docker Desktop** (Settings → Resources → File Sharing).
+- Права доступа (POSIX `chmod`) на NTFS не действуют — шаг `chmod` пропускается.
+- Docker Desktop должен быть запущен: если `docker ps` отвечает ошибкой
+  `cannot find the path specified`, запустите Docker Desktop и повторите.
 
 ### A6. Права доступа
 
