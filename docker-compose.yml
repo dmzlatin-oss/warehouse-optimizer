@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${DB_USER:-warehouse_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-warehouse_password}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./postgres_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     healthcheck:
@@ -92,6 +92,5 @@ services:
         condition: service_healthy
 
 volumes:
-  postgres_data:
   media_volume:
   static_volume:

@@ -25,6 +25,9 @@ Thumbs.db
 # Data (will be mounted as volume)
 Data/
 
+# PostgreSQL data directory (mounted as bind volume, never baked into the image)
+postgres_data/
+
 # Media (will be mounted as volume)
 media/
 

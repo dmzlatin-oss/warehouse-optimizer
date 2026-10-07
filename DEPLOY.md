@@ -151,6 +151,62 @@ volumes:
 - Docker Desktop должен быть запущен: если `docker ps` отвечает ошибкой
   `cannot find the path specified`, запустите Docker Desktop и повторите.
 
+### A5.5 База данных на локальной папке
+
+Данные PostgreSQL тоже вынесены на хост — в папку `postgres_data/` рядом с
+`docker-compose.yml`:
+
+```yaml
+db:
+  volumes:
+    - ./postgres_data:/var/lib/postgresql/data
+```
+
+Зачем: база лежит обычными файлами на диске сервера. Её видно в файловой
+системе, легко скопировать целиком, а удаление контейнеров (`docker compose down`)
+её не затрагивает.
+
+Правила и нюансы:
+
+- **Папка создаётся автоматически** при первом запуске, но её владельцем станет
+  `root`. Если нужно заранее — создайте вручную и отдайте владельцу uid 999
+  (пользователь `postgres` в образе):
+  ```bash
+  mkdir -p postgres_data
+  sudo chown -R 999:999 postgres_data
+  ```
+- **Права обязательны.** PostgreSQL отказывается стартовать, если каталог данных
+  доступен на запись посторонним. Если в логе `db` видно
+  `data directory has invalid permissions` — выполните `chmod 700 postgres_data`.
+- **Нельзя менять содержимое вручную.** Не редактируйте и не удаляйте файлы
+  внутри — это внутренний формат PostgreSQL, а не набор таблиц.
+- **Папка не попадает в git и в образ** — она исключена в `.gitignore` и
+  `.dockerignore`.
+- **Пустая папка ≠ пустая база.** Если папка существует, но пуста, PostgreSQL
+  инициализирует базу заново. Если положить туда копию каталога с другого
+  сервера — база поднимется с этими данными (версия PostgreSQL должна совпадать).
+
+### A5.6 Бэкап и перенос базы
+
+```bash
+# Логический дамп (рекомендуется — переносится между версиями)
+docker compose exec db pg_dump -U warehouse_user warehouse_optimizer > backup.sql
+
+# Восстановление
+cat backup.sql | docker compose exec -T db psql -U warehouse_user warehouse_optimizer
+```
+
+Физическая копия (для быстрого полного бэкапа, останавливая базу):
+
+```bash
+docker compose stop db
+tar -czf postgres_data_$(date +%Y%m%d).tar.gz postgres_data/
+docker compose start db
+```
+
+Копировать папку `postgres_data/` на работающей базе нельзя — получите
+повреждённый слепок. Либо останавливайте `db`, либо используйте `pg_dump`.
+
 ### A6. Права доступа
 
 ```bash
