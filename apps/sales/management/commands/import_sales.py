@@ -1,8 +1,10 @@
 """Management command to import sales from Excel - FAST version."""
 import os
 from datetime import datetime
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from openpyxl import load_workbook
+from apps.core.data_paths import resolve_data_path
 from apps.sales.models import SalesHistory
 from apps.warehouses.models import Warehouse
 from apps.nomenclature.models import SKU
@@ -12,15 +14,19 @@ class Command(BaseCommand):
     help = 'Import sales from Excel files'
 
     def add_arguments(self, parser):
-        parser.add_argument('file_path', type=str, help='Path to sales Excel file')
+        parser.add_argument('file_path', type=str, help='Path to sales Excel file (absolute, relative, or filename inside DATA_DIR)')
         parser.add_argument('--warehouse-id', type=int, help='Warehouse ID')
 
     def handle(self, *args, **options):
-        file_path = options['file_path']
+        raw_path = options['file_path']
         warehouse_id = options.get('warehouse_id')
-        
-        if not os.path.exists(file_path):
-            self.stderr.write(self.style.ERROR(f'File not found: {file_path}'))
+
+        file_path = resolve_data_path(raw_path)
+
+        if not file_path:
+            self.stderr.write(self.style.ERROR(
+                f'File not found: {raw_path} (also looked in DATA_DIR={getattr(settings, "DATA_DIR", "")})'
+            ))
             return
         
         self.stdout.write(f'Importing sales from {file_path}...')

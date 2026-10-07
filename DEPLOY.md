@@ -117,15 +117,22 @@ docker-compose exec web python manage.py createsuperuser
 
 ### A12. Импорт данных
 
+Файлы данных лежат в примонтированной папке `Data/`. Путь можно указывать
+абсолютным, относительным или только именем файла — в двух последних случаях
+файл ищется в `DATA_DIR` (в контейнере это `/app/Data`).
+
 ```bash
 # Импорт продаж
-docker-compose exec web python manage.py import_sales /app/Data/продажи.xlsx
+docker-compose exec web python manage.py import_sales "Sales/Balt.xlsx" --warehouse-id 1
 
 # Импорт остатков
-docker-compose exec web python manage.py import_stock /app/Data/остатки.xlsx
+docker-compose exec web python manage.py import_stock "Stock/Balt stock.xlsx" --warehouse-id 1
 
 # Импорт складов
-docker-compose exec web python manage.py import_warehouses /app/Data/склады.xlsx
+docker-compose exec web python manage.py import_warehouses "Warehauses.xlsx"
+
+# Импорт номенклатуры
+docker-compose exec web python manage.py import_nomenclature "ENS.xlsx"
 ```
 
 ### A13. Обновление приложения

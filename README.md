@@ -180,13 +180,23 @@ warehouse_optimizer/
 
 ## 7. Импорт данных (команды)
 
+Путь к файлу можно задать тремя способами: **абсолютный**, **относительный** (от текущей папки)
+или **только имя файла** — в последних двух случаях файл ищется в `DATA_DIR`
+(по умолчанию `<проект>/Data`, в Docker — `/app/Data`, задаётся переменной `DATA_DIR`).
+
 ```bash
-./venv/Scripts/python.exe manage.py import_warehouses "Data/Warehauses.xlsx"
-./venv/Scripts/python.exe import_nomenclature "Data/ENS.xlsx"
-./venv/Scripts/python.exe import_sales "Data/Sales/Balt.xlsx" --warehouse-id 1
-./venv/Scripts/python.exe import_stock "Data/Stock/Balt stock.xlsx" --warehouse-id 1
+./venv/Scripts/python.exe manage.py import_warehouses "Warehauses.xlsx"
+./venv/Scripts/python.exe manage.py import_nomenclature "ENS.xlsx"
+./venv/Scripts/python.exe manage.py import_sales "Sales/Balt.xlsx" --warehouse-id 1
+./venv/Scripts/python.exe manage.py import_stock "Stock/Balt stock.xlsx" --warehouse-id 1
 # (опц.) заполнить пропуски остатков:
-./venv/Scripts/python.exe fill_stock_gaps
+./venv/Scripts/python.exe manage.py fill_stock_gaps
+```
+
+В Docker те же команды выполняются внутри контейнера, а файлы берутся из примонтированной папки:
+
+```bash
+docker-compose exec web python manage.py import_sales "Sales/Balt.xlsx" --warehouse-id 1
 ```
 
 После импорта номенклатуры единицы хранения автоматически появляются в `/settings/unit-rounding/`.
