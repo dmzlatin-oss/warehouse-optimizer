@@ -401,6 +401,7 @@ def run_assortment_optimization_task(self, task_id):
             # field is populated by the same bulk_create rather than by a second pass
             # over the whole table.
             from .significance import compute_significance, significance_summary
+            from .local_demand import compute_local_demand_index
 
             sig_entry, sig_trace = compute_significance(
                 bl_inputs,
@@ -413,10 +414,21 @@ def run_assortment_optimization_task(self, task_id):
                         task_id, sig_summary['scored'], len(all_sku_ids),
                         sig_summary['bands'])
 
+            # Local demand index: division vs group, within same series+group+size
+            ldi_entry = compute_local_demand_index(
+                division=task.division,
+                date_from=date_from,
+                date_to=date_to,
+                channels=channels,
+            )
+            logger.info('Task %s local demand index: %d SKUs scored',
+                        task_id, sum(1 for v in ldi_entry.values() if v is not None))
+
             ari_to_create = []
             for sku_id in all_sku_ids:
                 is_in = sku_id in selected
                 threshold = sig_entry.get(sku_id)
+                ldi = ldi_entry.get(sku_id)
                 ari_to_create.append(AssortmentResultItem(
                     task=task, sku_id=sku_id,
                     selected=is_in,
@@ -425,6 +437,7 @@ def run_assortment_optimization_task(self, task_id):
                     comment='',
                     core_significance=threshold,
                     core_significance_base=sig_base if threshold is not None else None,
+                    local_demand_index=ldi,
                 ))
             AssortmentResultItem.objects.bulk_create(ari_to_create)
 

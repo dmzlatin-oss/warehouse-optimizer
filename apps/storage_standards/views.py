@@ -167,6 +167,7 @@ def standards_model_mape_api(request, task_id):
         'forecast_m3', 'user_safety_stock', 'user_reorder_point', 'user_max_stock',
         'ss_method', 'result_item__selected', 'result_item__auto_selected',
         'result_item__core_significance', 'result_item__core_significance_base',
+        'result_item__local_demand_index',
     }
     order_prefix = '-' if order == 'desc' else ''
 
@@ -204,6 +205,26 @@ def standards_model_mape_api(request, task_id):
         qs = qs.filter(result_item__core_significance__gt=85)
     elif f_significance == 'Без значения':
         qs = qs.filter(result_item__core_significance__isnull=True)
+
+    # Local demand index bands, matching the document table and its colours.
+    # 'no_sales' means the SKU has no sales in the division but has sales in
+    # the group — a bad indicator, shown as a dash with dark-red background.
+    f_local_demand = request.GET.get('f_local_demand', '').strip()
+    if f_local_demand == 'no_sales':
+        qs = qs.filter(result_item__local_demand_index__isnull=True)
+    elif f_local_demand == 'ge15':
+        qs = qs.filter(result_item__local_demand_index__gte=1.5)
+    elif f_local_demand == '12_15':
+        qs = qs.filter(result_item__local_demand_index__gte=1.2,
+                       result_item__local_demand_index__lt=1.5)
+    elif f_local_demand == '08_12':
+        qs = qs.filter(result_item__local_demand_index__gte=0.8,
+                       result_item__local_demand_index__lt=1.2)
+    elif f_local_demand == '05_08':
+        qs = qs.filter(result_item__local_demand_index__gte=0.5,
+                       result_item__local_demand_index__lt=0.8)
+    elif f_local_demand == 'le05':
+        qs = qs.filter(result_item__local_demand_index__lt=0.5)
 
     f_in_matrix_orig = request.GET.get('f_in_matrix_orig', '')
     if f_in_matrix_orig == 'yes': qs = qs.filter(result_item__auto_selected=True)
@@ -425,6 +446,11 @@ def standards_model_mape_api(request, task_id):
                                   if s.result_item else None),
             'core_significance_base': (s.result_item.core_significance_base
                                        if s.result_item else None),
+            # Local demand index: division sales vs group sales within the same
+            # (series, group, size) combination. Null means either no sales in
+            # the division (bad indicator) or no sales in the group at all.
+            'local_demand_index': (s.result_item.local_demand_index
+                                   if s.result_item else None),
             'mapes': {mname: mape_map.get(mname) for mname in MODEL_ORDER},
         })
 

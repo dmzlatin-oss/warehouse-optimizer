@@ -89,6 +89,25 @@ class AssortmentResultItem(TimestampedModel):
         verbose_name='Значимость: база покрытия (%)')
     demand_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Значение спроса')
     demand_share = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='Доля спроса (%)')
+    # Local demand index: how strongly this SKU sells in the selected division
+    # compared to the same SKU across the whole group of companies, within the
+    # same (series, product_group, size) combination.
+    #
+    #   index = share_in_division / share_in_group
+    #
+    # 1.0  = division sells this SKU exactly like the group average
+    # > 1.0 = division sells this SKU better than average (local speciality)
+    # < 1.0 = division sells this SKU worse than average
+    #
+    # null means one of:
+    #   - SKU has no sales in the division but has sales in the group
+    #     (rendered as a dash, dark-red background — bad indicator)
+    #   - SKU has no sales in the group at all (rendered as a dash, no colour)
+    local_demand_index = models.DecimalField(
+        max_digits=6, decimal_places=2,
+        null=True, blank=True, default=None,
+        verbose_name='Индекс локального спроса'
+    )
     comment = models.CharField(max_length=500, blank=True, default='', verbose_name='Комментарий')
 
     class Meta:

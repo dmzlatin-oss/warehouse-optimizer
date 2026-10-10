@@ -167,6 +167,7 @@ const ALL_COLUMNS = [
     { key: 'selected', label: 'Матрица (кор.)', sort: 'selected', default: true, bool: true },
     { key: 'auto_selected', label: 'Матрица (исх.)', sort: 'auto_selected', default: true, bool: true },
     { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
+    { key: 'local_demand_index', label: 'Локальный спрос', sort: 'local_demand_index', default: true },
     { key: 'abc_div', label: 'ABC', sort: 'abc_div', default: true },
     { key: 'demand_type', label: 'Тип спроса', sort: 'demand_type', default: true },
     { key: 'adi', label: 'ADI', sort: 'adi', default: true },
@@ -629,6 +630,55 @@ function renderRow(r) {
             }
             html += `<td class="px-2 py-1 text-center ${cls}" title="${tip}" ${tdAttr}>${txt}</td>`;
         }
+        else if (c.key === 'local_demand_index') {
+            // Local demand index: division sales vs group sales within the same
+            // (series, group, size) combination.
+            //
+            //   index = share_in_division / share_in_group
+            //
+            // 1.0  = division sells this SKU exactly like the group average
+            // > 1.0 = division sells this SKU better than average (local speciality)
+            // < 1.0 = division sells this SKU worse than average
+            //
+            // null means either:
+            //   - SKU has no sales in the division but has sales in the group
+            //     (rendered as a dash, dark-red background — bad indicator)
+            //   - SKU has no sales in the group at all (rendered as a dash, no colour)
+            const ldi = v == null ? null : Number(v);
+            let ldiCls, ldiTip, ldiTxt;
+            if (ldi == null) {
+                // Check if the SKU has sales in the group (demand_value > 0 means
+                // it was in the calculation, but we need to distinguish "no group
+                // sales" from "no division sales"). We use a heuristic: if the SKU
+                // has demand_value > 0 but local_demand_index is null, it means the
+                // SKU was in the group but not in the division.
+                const hasGroupSales = (r.demand_value || 0) > 0;
+                if (hasGroupSales) {
+                    // SKU exists in the group but not in this division — bad indicator
+                    ldiCls = 'bg-red-800 text-white font-semibold';
+                    ldiTip = 'Нет продаж в подразделении (есть в группе) — плохой показатель';
+                } else {
+                    // No sales anywhere — nothing to compare
+                    ldiCls = 'text-gray-300';
+                    ldiTip = 'Нет продаж в группе';
+                }
+                ldiTxt = '—';
+            } else {
+                if (ldi >= 1.5)       { ldiCls = 'bg-green-600 text-white font-semibold'; }
+                else if (ldi >= 1.2)  { ldiCls = 'bg-green-400 text-green-950 font-semibold'; }
+                else if (ldi >= 0.8)  { ldiCls = ''; }
+                else if (ldi >= 0.5)  { ldiCls = 'bg-amber-300 text-amber-950'; }
+                else                  { ldiCls = 'bg-red-400 text-white font-semibold'; }
+                ldiTxt = ldi.toFixed(2);
+                ldiTip = `Индекс локального спроса: ${ldi.toFixed(2)}`
+                    + (ldi >= 1.5 ? ' — значительно лучше группы'
+                       : ldi >= 1.2 ? ' — лучше среднего'
+                       : ldi >= 0.8 ? ' — близко к группе'
+                       : ldi >= 0.5 ? ' — хуже среднего'
+                       : ' — значительно хуже группы');
+            }
+            html += `<td class="px-2 py-1 text-center ${ldiCls}" title="${ldiTip}" ${tdAttr}>${ldiTxt}</td>`;
+        }
         else if (c.key === 'name') { const t = (v || '-'); html += `<td class="px-2 py-1 max-w-[150px] truncate" title="${t}" ${tdAttr}>${t.length > 30 ? t.substring(0, 30) + '...' : t}</td>`; }
         else if (['adi','cv2','mape','f1','f2','f3','rop','safety_stock','max_stock','revenue','sales_qty','demand_value','demand_share','user_safety_stock','user_reorder_point','user_max_stock','collection_year'].includes(c.key)) html += `<td class="px-2 py-1 text-right whitespace-nowrap" ${tdAttr}>${v !== undefined && v !== null ? (c.key==='collection_year'? v : v.toLocaleString('ru-RU', { maximumFractionDigits: 2 })) : '-'}</td>`;
         else html += `<td class="px-2 py-1 whitespace-nowrap" ${tdAttr}>${v || '-'}</td>`;
@@ -836,6 +886,7 @@ const MODEL_MAPE_COLS = [
     { key: 'auto_selected', label: 'Матрица (исх.)', default: true, bool: true },
         { key: 'core_significance', label: 'Значимость', default: true },
         { key: 'core_significance_base', label: 'Значимость: база, %', default: false },
+        { key: 'local_demand_index', label: 'Локальный спрос', default: true },
     { key: 'simple_average', label: 'Простое среднее', default: true, model: true },
     { key: 'moving_average', label: 'Скользящее среднее', default: true, model: true },
     { key: 'ses', label: 'SES', default: true, model: true },

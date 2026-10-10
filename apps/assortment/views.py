@@ -192,6 +192,16 @@ def task_detail_api(request, pk):
                                   if item.result_item else None),
             'core_significance_base': (item.result_item.core_significance_base
                                        if item.result_item else None),
+            # Local demand index: division sales vs group sales within the same
+            # (series, group, size) combination. Null means either no sales in
+            # the division (bad indicator) or no sales in the group at all.
+            'local_demand_index': (item.result_item.local_demand_index
+                                   if item.result_item else None),
+            # demand_value is needed by the local_demand_index filter to
+            # distinguish "no sales in division" (bad indicator) from
+            # "no sales in group at all" (nothing to compare).
+            'demand_value': (item.result_item.demand_value
+                             if item.result_item else 0),
         }
 
     rows = [build_row(item) for item in all_items]
@@ -242,6 +252,23 @@ def task_detail_api(request, pk):
         if test:
             rows = [r for r in rows if test(r)]
 
+    # Local demand index bands, matching the colours in the column.
+    # 'no_sales' means the SKU has no sales in the division but has sales in
+    # the group — a bad indicator, shown as a dash with dark-red background.
+    f_local_demand = request.GET.get('f_local_demand', '').strip()
+    if f_local_demand:
+        ldi_bands = {
+            'no_sales': lambda r: r['local_demand_index'] is None and (r.get('demand_value') or 0) > 0,
+            'ge15':     lambda r: r['local_demand_index'] is not None and r['local_demand_index'] >= 1.5,
+            '12_15':    lambda r: r['local_demand_index'] is not None and 1.2 <= r['local_demand_index'] < 1.5,
+            '08_12':    lambda r: r['local_demand_index'] is not None and 0.8 <= r['local_demand_index'] < 1.2,
+            '05_08':    lambda r: r['local_demand_index'] is not None and 0.5 <= r['local_demand_index'] < 0.8,
+            'le05':     lambda r: r['local_demand_index'] is not None and r['local_demand_index'] < 0.5,
+        }
+        ldi_test = ldi_bands.get(f_local_demand)
+        if ldi_test:
+            rows = [r for r in rows if ldi_test(r)]
+
     # Sort
     sort_dirs = {
         'exchange_code': lambda r: r['code'], 'article': lambda r: r['article'],
@@ -273,6 +300,9 @@ def task_detail_api(request, pk):
         'core_significance': lambda r: (
             r['core_significance'] if r['core_significance'] is not None else 10 ** 6
         ),
+        'local_demand_index': lambda r: (
+            r['local_demand_index'] if r['local_demand_index'] is not None else 10 ** 6
+        ),
     }
     if sort in sort_dirs:
         rows.sort(key=sort_dirs[sort], reverse=(order == 'desc'))
@@ -281,6 +311,10 @@ def task_detail_api(request, pk):
             # unscored rows would open the view. Move them back to the end.
             scored = [r for r in rows if r['core_significance'] is not None]
             unscored = [r for r in rows if r['core_significance'] is None]
+            rows = scored + unscored
+        if sort == 'local_demand_index' and order == 'desc':
+            scored = [r for r in rows if r['local_demand_index'] is not None]
+            unscored = [r for r in rows if r['local_demand_index'] is None]
             rows = scored + unscored
 
     total = len(rows)

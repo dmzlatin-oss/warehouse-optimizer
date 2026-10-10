@@ -331,6 +331,7 @@ const ALL_COLUMNS = [
     { key: 'selected', label: 'Матрица', sort: 'selected', default: true },
     { key: 'auto_selected', label: 'Авто-матрица', sort: 'auto_selected', default: true },
     { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
+    { key: 'local_demand_index', label: 'Локальный спрос', sort: 'local_demand_index', default: true },
     { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
     { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
     { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
@@ -357,6 +358,15 @@ const ALL_FILTERS = [
     // Significance bands mirror the colours in the column, so a filter and a
     // cell read the same way. 'нет данных' is offered separately because an
     // unscored article is not the same as a weak one.
+    { key: 'f_local_demand', label: 'Локальный спрос', type: 'select',
+      options: [
+        { value: 'no_sales', label: 'Нет в подразделении' },
+        { value: 'ge15', label: '≥ 1,5 (значительно лучше)' },
+        { value: '12_15', label: '1,2 – 1,5 (лучше)' },
+        { value: '08_12', label: '0,8 – 1,2 (близко к группе)' },
+        { value: '05_08', label: '0,5 – 0,8 (хуже)' },
+        { value: 'le05', label: '≤ 0,5 (значительно хуже)' },
+      ] },
     { key: 'f_significance', label: 'Значимость', type: 'select',
       options: ['Ядро (≤50%)','Значимая (51–70%)','Заметная (71–85%)','Слабая (86–95%)','Без значения'] },
     { key: 'f_series', label: 'Серия', type: 'text' },
@@ -605,6 +615,56 @@ function renderRow(r) {
             }
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}"
                 class="px-2 py-1 text-center ${sigCls}" title="${sigTitle}">${sigTxt}</td>`;
+        } else if (c.key === 'local_demand_index') {
+            // Local demand index: division sales vs group sales within the same
+            // (series, group, size) combination.
+            //
+            //   index = share_in_division / share_in_group
+            //
+            // 1.0  = division sells this SKU exactly like the group average
+            // > 1.0 = division sells this SKU better than average (local speciality)
+            // < 1.0 = division sells this SKU worse than average
+            //
+            // null means either:
+            //   - SKU has no sales in the division but has sales in the group
+            //     (rendered as a dash, dark-red background — bad indicator)
+            //   - SKU has no sales in the group at all (rendered as a dash, no colour)
+            const ldi = r.local_demand_index;
+            let ldiCls, ldiTitle, ldiTxt;
+            if (ldi == null) {
+                // Check if the SKU has sales in the group (demand_value > 0 means
+                // it was in the calculation, but we need to distinguish "no group
+                // sales" from "no division sales"). We use a heuristic: if the SKU
+                // has demand_value > 0 but local_demand_index is null, it means the
+                // SKU was in the group but not in the division.
+                const hasGroupSales = (r.demand_value || 0) > 0;
+                if (hasGroupSales) {
+                    // SKU exists in the group but not in this division — bad indicator
+                    ldiCls = 'bg-red-800 text-white font-semibold';
+                    ldiTitle = 'Нет продаж в подразделении (есть в группе) — плохой показатель';
+                } else {
+                    // No sales anywhere — nothing to compare
+                    ldiCls = 'text-gray-300';
+                    ldiTitle = 'Нет продаж в группе';
+                }
+                ldiTxt = '&#8212;';
+            } else {
+                const val = parseFloat(ldi);
+                if (val >= 1.5)       { ldiCls = 'bg-green-600 text-white font-semibold'; }
+                else if (val >= 1.2)  { ldiCls = 'bg-green-400 text-green-950 font-semibold'; }
+                else if (val >= 0.8)  { ldiCls = ''; }
+                else if (val >= 0.5)  { ldiCls = 'bg-amber-300 text-amber-950'; }
+                else                  { ldiCls = 'bg-red-400 text-white font-semibold'; }
+                ldiTxt = val.toFixed(2);
+                ldiTitle = `Индекс локального спроса: ${val.toFixed(2)}`
+                    + (val >= 1.5 ? ' — значительно лучше группы'
+                       : val >= 1.2 ? ' — лучше среднего'
+                       : val >= 0.8 ? ' — близко к группе'
+                       : val >= 0.5 ? ' — хуже среднего'
+                       : ' — значительно хуже группы');
+            }
+            html += `<td data-col="${c.key}" style="${widthStyle(c.key)}"
+                class="px-2 py-1 text-center ${ldiCls}" title="${ldiTitle}">${ldiTxt}</td>`;
         } else if (c.key === 'name') {
             const txt = (v || '-');
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 max-w-[150px] truncate" title="${txt}">${txt.length > 30 ? txt.substring(0,30)+'...' : txt}</td>`;
