@@ -253,17 +253,25 @@ def task_detail_api(request, pk):
             rows = [r for r in rows if test(r)]
 
     # Local demand index bands, matching the colours in the column.
-    # 'no_sales' means the SKU has no sales in the division but has sales in
-    # the group — a bad indicator, shown as a dash with dark-red background.
+    # 'Нет в подразделении' means the SKU has no sales in the division but has
+    # sales in the group — a bad indicator, shown as a dash with dark-red.
     f_local_demand = request.GET.get('f_local_demand', '').strip()
     if f_local_demand:
+        def _ldi_val(r):
+            v = r.get('local_demand_index')
+            if v is None:
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
         ldi_bands = {
-            'no_sales': lambda r: r['local_demand_index'] is None and (r.get('demand_value') or 0) > 0,
-            'ge15':     lambda r: r['local_demand_index'] is not None and r['local_demand_index'] >= 1.5,
-            '12_15':    lambda r: r['local_demand_index'] is not None and 1.2 <= r['local_demand_index'] < 1.5,
-            '08_12':    lambda r: r['local_demand_index'] is not None and 0.8 <= r['local_demand_index'] < 1.2,
-            '05_08':    lambda r: r['local_demand_index'] is not None and 0.5 <= r['local_demand_index'] < 0.8,
-            'le05':     lambda r: r['local_demand_index'] is not None and r['local_demand_index'] < 0.5,
+            'Нет в подразделении': lambda r: _ldi_val(r) is None and (r.get('demand_value') or 0) > 0,
+            '≥ 1,5 (значительно лучше)': lambda r: _ldi_val(r) is not None and _ldi_val(r) >= 1.5,
+            '1,2 – 1,5 (лучше)':        lambda r: _ldi_val(r) is not None and 1.2 <= _ldi_val(r) < 1.5,
+            '0,8 – 1,2 (близко к группе)': lambda r: _ldi_val(r) is not None and 0.8 <= _ldi_val(r) < 1.2,
+            '0,5 – 0,8 (хуже)':          lambda r: _ldi_val(r) is not None and 0.5 <= _ldi_val(r) < 0.8,
+            '≤ 0,5 (значительно хуже)':  lambda r: _ldi_val(r) is not None and _ldi_val(r) < 0.5,
         }
         ldi_test = ldi_bands.get(f_local_demand)
         if ldi_test:

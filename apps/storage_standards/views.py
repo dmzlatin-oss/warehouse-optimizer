@@ -207,23 +207,23 @@ def standards_model_mape_api(request, task_id):
         qs = qs.filter(result_item__core_significance__isnull=True)
 
     # Local demand index bands, matching the document table and its colours.
-    # 'no_sales' means the SKU has no sales in the division but has sales in
-    # the group — a bad indicator, shown as a dash with dark-red background.
+    # 'Нет в подразделении' means the SKU has no sales in the division but has
+    # sales in the group — a bad indicator, shown as a dash with dark-red.
     f_local_demand = request.GET.get('f_local_demand', '').strip()
-    if f_local_demand == 'no_sales':
+    if f_local_demand == 'Нет в подразделении':
         qs = qs.filter(result_item__local_demand_index__isnull=True)
-    elif f_local_demand == 'ge15':
+    elif f_local_demand == '≥ 1,5 (значительно лучше)':
         qs = qs.filter(result_item__local_demand_index__gte=1.5)
-    elif f_local_demand == '12_15':
+    elif f_local_demand == '1,2 – 1,5 (лучше)':
         qs = qs.filter(result_item__local_demand_index__gte=1.2,
                        result_item__local_demand_index__lt=1.5)
-    elif f_local_demand == '08_12':
+    elif f_local_demand == '0,8 – 1,2 (близко к группе)':
         qs = qs.filter(result_item__local_demand_index__gte=0.8,
                        result_item__local_demand_index__lt=1.2)
-    elif f_local_demand == '05_08':
+    elif f_local_demand == '0,5 – 0,8 (хуже)':
         qs = qs.filter(result_item__local_demand_index__gte=0.5,
                        result_item__local_demand_index__lt=0.8)
-    elif f_local_demand == 'le05':
+    elif f_local_demand == '≤ 0,5 (значительно хуже)':
         qs = qs.filter(result_item__local_demand_index__lt=0.5)
 
     f_in_matrix_orig = request.GET.get('f_in_matrix_orig', '')
@@ -1357,6 +1357,24 @@ def standards_calculation_api(request, task_id):
     elif f_significance == 'Без значения':
         qs = qs.filter(result_item__core_significance__isnull=True)
 
+    # Local demand index bands, matching the document table and its colours.
+    f_local_demand = request.GET.get('f_local_demand', '').strip()
+    if f_local_demand == 'Нет в подразделении':
+        qs = qs.filter(result_item__local_demand_index__isnull=True)
+    elif f_local_demand == '≥ 1,5 (значительно лучше)':
+        qs = qs.filter(result_item__local_demand_index__gte=1.5)
+    elif f_local_demand == '1,2 – 1,5 (лучше)':
+        qs = qs.filter(result_item__local_demand_index__gte=1.2,
+                       result_item__local_demand_index__lt=1.5)
+    elif f_local_demand == '0,8 – 1,2 (близко к группе)':
+        qs = qs.filter(result_item__local_demand_index__gte=0.8,
+                       result_item__local_demand_index__lt=1.2)
+    elif f_local_demand == '0,5 – 0,8 (хуже)':
+        qs = qs.filter(result_item__local_demand_index__gte=0.5,
+                       result_item__local_demand_index__lt=0.8)
+    elif f_local_demand == '≤ 0,5 (значительно хуже)':
+        qs = qs.filter(result_item__local_demand_index__lt=0.5)
+
     # Manual correction = the final matrix decision differs from the algorithm's
     # automatic selection (selected != auto_selected on the result item).
     f_correction = request.GET.get('f_correction', '').strip()
@@ -1373,6 +1391,9 @@ def standards_calculation_api(request, task_id):
         'exchange_code': 'sku.exchange_code', 'article': 'sku.article', 'name': 'sku.name',
         'uom': 'sku.unit_of_measure', 'bl': 'bl.name', 'pg': 'pg.name',
         'series': 'sku.series', 'size': 'sku.size', 'colour': 'sku.colour',
+        'core_significance': 'ari.core_significance',
+        'core_significance_base': 'ari.core_significance_base',
+        'local_demand_index': 'ari.local_demand_index',
         'surface': 'sku.surface_type', 'segment': 'sku.price_segment',
         'shipping_place': 'sku.shipping_place',
         'is_new': 'std.is_new', 'abc_div': 'std.abc_div', 'demand_type': 'std.demand_type',
@@ -1388,6 +1409,7 @@ def standards_calculation_api(request, task_id):
         'selected': 'ari.selected', 'auto_selected': 'ari.auto_selected',
         'core_significance': 'ari.core_significance',
         'core_significance_base': 'ari.core_significance_base',
+        'local_demand_index': 'ari.local_demand_index',
         'collection': 'sku.collection', 'collection_year': 'sku.collection_year',
         'is_active': 'sku.is_active', 'discontinued': 'sku.discontinued',
         'made_to_order': 'sku.made_to_order', 'package_type': 'sku.package_type',
@@ -1499,6 +1521,21 @@ def standards_calculation_api(request, task_id):
     elif f_significance == 'Без значения':
         where_parts.append('ari.core_significance IS NULL')
 
+    # Local demand index bands, matching the document table and its colours.
+    f_local_demand = request.GET.get('f_local_demand', '').strip()
+    if f_local_demand == 'Нет в подразделении':
+        where_parts.append('ari.local_demand_index IS NULL')
+    elif f_local_demand == '≥ 1,5 (значительно лучше)':
+        where_parts.append('ari.local_demand_index >= 1.5')
+    elif f_local_demand == '1,2 – 1,5 (лучше)':
+        where_parts.append('ari.local_demand_index >= 1.2 AND ari.local_demand_index < 1.5')
+    elif f_local_demand == '0,8 – 1,2 (близко к группе)':
+        where_parts.append('ari.local_demand_index >= 0.8 AND ari.local_demand_index < 1.2')
+    elif f_local_demand == '0,5 – 0,8 (хуже)':
+        where_parts.append('ari.local_demand_index >= 0.5 AND ari.local_demand_index < 0.8')
+    elif f_local_demand == '≤ 0,5 (значительно хуже)':
+        where_parts.append('ari.local_demand_index < 0.5')
+
     # --- Filters mirrored from the optimization (assortment) tab ---
     f_active = request.GET.get('f_active', '').strip()
     if f_active == 'yes': where_parts.append('sku.is_active = TRUE')
@@ -1589,7 +1626,7 @@ def standards_calculation_api(request, task_id):
     # column that has gaps opens the view on empty rows when descending. For
     # significance that reads as "the weakest articles are 40%" - the opposite of the
     # truth. Pin the unscored rows to the end in both directions.
-    if sort in ('core_significance', 'core_significance_base'):
+    if sort in ('core_significance', 'core_significance_base', 'local_demand_index'):
         order_sql += ' NULLS LAST'
 
     sql = f"""
@@ -1610,7 +1647,8 @@ def standards_calculation_api(request, task_id):
                std.lead_time_days, std.coverage_period_days, std.ss_method,
                std.allowed_shipment_in_boxes, std.standard_package_size, std.box_package_size,
                ari.selected, ari.auto_selected,
-               ari.core_significance, ari.core_significance_base
+               ari.core_significance, ari.core_significance_base,
+               ari.local_demand_index
         FROM storage_standards_assortmentstandard std
         JOIN assortment_assortmentresultitem ari ON ari.id = std.result_item_id
         JOIN nomenclature_sku sku ON std.sku_id = sku.id
@@ -1676,6 +1714,7 @@ def standards_calculation_api(request, task_id):
                 # never placed the article - a dash, not a weak one.
                 'core_significance': row_dict.get('core_significance'),
                 'core_significance_base': row_dict.get('core_significance_base'),
+                'local_demand_index': row_dict.get('local_demand_index'),
                 'saved': True,
             })
 

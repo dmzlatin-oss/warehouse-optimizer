@@ -226,6 +226,8 @@ const ALL_FILTERS = [
     // 'Без значения' stays separate: unscored is not weak.
     { key: 'f_significance', label: 'Значимость', type: 'select',
       options: ['Ядро (≤50%)','Значимая (51–70%)','Заметная (71–85%)','Слабая (86–95%)','Без значения'] },
+    { key: 'f_local_demand', label: 'Локальный спрос', type: 'select',
+      options: ['Нет в подразделении','≥ 1,5 (значительно лучше)','1,2 – 1,5 (лучше)','0,8 – 1,2 (близко к группе)','0,5 – 0,8 (хуже)','≤ 0,5 (значительно хуже)'] },
     { key: 'f_ss_method', label: 'Метод SS', type: 'select', options: ['Статистический','Эмпирический','Не рассчитан'] },
     { key: 'f_revenue', label: 'Выручка', type: 'number', minKey: 'f_revenue_min', maxKey: 'f_revenue_max' },
     { key: 'f_qty', label: 'Объём продаж (нат.)', type: 'number', minKey: 'f_qty_min', maxKey: 'f_qty_max' },
@@ -252,7 +254,7 @@ function defaultState() {
     columnOrder = ALL_COLUMNS.map(c => c.key);
     visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
     columnWidths = {};
-    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_collection'];
+    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_collection', 'f_significance', 'f_local_demand'];
     filterValues = {};
 }
 defaultState();
@@ -466,6 +468,9 @@ function loadLocalFallback() {
         const mwd = JSON.parse(localStorage.getItem('models_widths') || 'null'); if (mwd) mmColWidths = mwd;
         if (!mmVisibleCols || !mmVisibleCols.length) mmVisibleCols = MODEL_MAPE_COLS.filter(c => c.default).map(c => c.key);
     } catch (_) {}
+    // If nothing was loaded (empty server settings AND empty localStorage),
+    // fall back to defaults so the column/filter list includes new fields.
+    if (!visibleCols || !visibleCols.length) defaultState();
 }
 
 function buildParams() {
@@ -1254,7 +1259,25 @@ document.getElementById('models-scroll')?.addEventListener('scroll', function ()
 });
 
 // ---- Init: load settings from server, then build UI ----
+// loadSettings() is async (fetch), so defaultState() at the bottom of this
+// script runs first and gets overwritten by whatever the server returns —
+// including an empty visible_columns array for a fresh database, which drops
+// new columns from the default view. Re-apply defaults after loading when
+// nothing came back.
 loadSettings().then(() => {
+    if (!visibleCols || !visibleCols.length) defaultState();
+    if (!columnOrder || !columnOrder.length) columnOrder = ALL_COLUMNS.map(c => c.key);
+    // Add new columns that were introduced after the user saved their settings.
+    // Without this, a new column with default:true would never appear for
+    // existing users until they manually enabled it in the column picker.
+    ALL_COLUMNS.forEach(c => {
+        if (c.default && !visibleCols.includes(c.key)) visibleCols.push(c.key);
+        if (!columnOrder.includes(c.key)) columnOrder.push(c.key);
+    });
+    // Add new filters that were introduced after the user saved their settings.
+    ALL_FILTERS.forEach(f => {
+        if (!activeFilters.includes(f.key)) activeFilters.push(f.key);
+    });
     buildHeader();
     buildColumnPicker();
     buildModelColPicker();

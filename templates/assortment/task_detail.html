@@ -359,14 +359,7 @@ const ALL_FILTERS = [
     // cell read the same way. 'нет данных' is offered separately because an
     // unscored article is not the same as a weak one.
     { key: 'f_local_demand', label: 'Локальный спрос', type: 'select',
-      options: [
-        { value: 'no_sales', label: 'Нет в подразделении' },
-        { value: 'ge15', label: '≥ 1,5 (значительно лучше)' },
-        { value: '12_15', label: '1,2 – 1,5 (лучше)' },
-        { value: '08_12', label: '0,8 – 1,2 (близко к группе)' },
-        { value: '05_08', label: '0,5 – 0,8 (хуже)' },
-        { value: 'le05', label: '≤ 0,5 (значительно хуже)' },
-      ] },
+      options: ['Нет в подразделении','≥ 1,5 (значительно лучше)','1,2 – 1,5 (лучше)','0,8 – 1,2 (близко к группе)','0,5 – 0,8 (хуже)','≤ 0,5 (значительно хуже)'] },
     { key: 'f_significance', label: 'Значимость', type: 'select',
       options: ['Ядро (≤50%)','Значимая (51–70%)','Заметная (71–85%)','Слабая (86–95%)','Без значения'] },
     { key: 'f_series', label: 'Серия', type: 'text' },
@@ -390,7 +383,7 @@ function defaultState() {
     columnOrder = ALL_COLUMNS.map(c => c.key);
     visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
     columnWidths = {};
-    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active'];
+    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand'];
     filterValues = {};
 }
 defaultState();
@@ -876,6 +869,17 @@ function adoptNewColumns(){
     }
 }
 
+function adoptNewFilters() {
+    if (!Array.isArray(activeFilters) || !activeFilters.length) {
+        activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand'];
+    } else {
+        // Filters introduced after the reader saved their settings must appear
+        for (const f of ALL_FILTERS) {
+            if (!activeFilters.includes(f.key)) activeFilters.push(f.key);
+        }
+    }
+}
+
 function loadSettings() {
     return fetch(`/assortment/settings/${TASK_ID}/`)
         .then(r => r.json())
@@ -888,12 +892,16 @@ function loadSettings() {
                 if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
                 if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
                 adoptNewColumns();
+                adoptNewFilters();
+                buildDynamicFilters();
             } else {
                 loadLocalFallback();
                 adoptNewColumns();
+                adoptNewFilters();
+                buildDynamicFilters();
             }
         })
-        .catch(() => { loadLocalFallback(); adoptNewColumns(); });
+        .catch(() => { loadLocalFallback(); adoptNewColumns(); adoptNewFilters(); buildDynamicFilters(); });
 }
 function loadLocalFallback() {
     try {
