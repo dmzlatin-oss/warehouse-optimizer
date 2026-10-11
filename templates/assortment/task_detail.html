@@ -75,10 +75,10 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 <!-- Controls -->
 <!-- Filter / search bar (search always first, then user-configured filters) -->
 <div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 flex flex-wrap gap-1.5 items-center text-xs shrink-0">
-    <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48" data-filter>
-    <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center"></div>
-    <span id="row-count" class="text-gray-400 ml-auto"></span>
-    <div class="flex items-center gap-1">
+    <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48 shrink-0" data-filter>
+    <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center flex-1 min-w-0"></div>
+    <div class="flex items-center gap-1 shrink-0">
+        <span id="row-count" class="text-gray-400"></span>
         <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
         <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
         <button onclick="resetFilters()" class="text-gray-500 hover:text-gray--800 px-1" title="Сбросить"><i class="fas fa-times text-xs"></i></button>
@@ -509,7 +509,7 @@ function buildDynamicFilters() {
         }
         const opts = f.options.map(o => `<option value="${o}" ${filterValues[f.key] === o ? 'selected' : ''}>${o}</option>`).join('');
         return `<select id="${f.key}" class="border rounded px-1 py-1" data-filter><option value="">${f.label}</option>${opts}</select>`;
-    }).join('') + `<button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-1"><i class="fas fa-times text-xs"></i></button>`;
+    }).join('');
     // Re-bind filter events
     document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
         if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') { resetAndLoad(); saveSettings(); } });
