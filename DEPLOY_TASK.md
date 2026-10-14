@@ -243,6 +243,82 @@ Celery отвечает на `ping`, данные переживают пере�
 
 ---
 
+## Автоматическая загрузка данных (production, Docker)
+
+Celery Beat уже настроен в `docker-compose.yml` и расписаниях `config/celery.py`.
+При старте сервера в БД создаются задачи:
+
+| Задача | Время | Команда |
+|--------|-------|---------|
+| `core.import_new_sales` | 03:00 | `import_new_sales` |
+| `core.import_new_stock` | 04:00 | `import_new_stock` |
+
+### Как изменить время загрузки
+
+1. Зайти в Django admin: `/admin/`
+2. Раздел **Periodic tasks** (`django_celery_beat` → `Periodic tasks`)
+3. Выбрать задачу (`core.import_new_sales` или `core.import_new_stock`)
+4. Изменить crontab (минута/час) и сохранить
+
+### Как проверить, что задачи отработали
+
+```bash
+docker compose logs celery | grep -E "import_new_sales|import_new_stock"
+docker compose logs celery-beat
+```
+
+В БД: раздел **Periodic tasks** — у каждой задачи есть поле `Last run`.
+
+---
+
+## Автоматическая загрузка данных (Windows dev-сервер)
+
+Для dev-сервера на Windows (без Docker) автоматическая загрузка настраивается через **Windows Task Scheduler**. В production (Docker) это делает Celery Beat — см. раздел выше.
+
+### Что делает авто-загрузка
+
+- Сканирует `Data/Sales/` и `Data/Stock/` на наличие новых `.xlsx` файлов (пропускает `~$` временные)
+- Определяет склад и диапазон дат в каждом файле
+- Удаляет старые данные по складу за этот диапазон, загружает новые
+- Перемещает обработанные файлы в `processed/`
+- Защита от двойного запуска: lock-файл
+
+### Настройка расписания
+
+1. Открыть **Планировщик заданий Windows** (`taskschd.msc`)
+
+2. Создать задачу: **«Загрузка продаж warehouse»**
+   - **Тригigger:** ежедневно, например в 03:00
+   - **Действие:** запуск программы
+   - **Программа:** `cmd.exe`
+   - **Аргументы:**
+     ```
+     /c "cd /d E:\Docker_files\docs\Warehouse optimization (mimo)\warehouse_optimizer && venv\Scripts\python.exe manage.py import_new_sales >> logs\import_sales.log 2>&1"
+     ```
+
+3. Создать задачу: **«Загрузка остатков warehouse»**
+   - То же, но команда:
+     ```
+     /c "cd /d E:\Docker_files\docs\Warehouse optimization (mimo)\warehouse_optimizer && venv\Scripts\python.exe manage.py import_new_stock >> logs\import_stock.log 2>&1"
+   ```
+   - Время: 04:00 (после продаж)
+
+4. В свойствах задачи установить:
+   - «Выполнять независимо от того, вошёл пользователь в систему или нет»
+   - «Запускать с наивысшими правами»
+
+### Ручной запуск (проверка)
+
+```
+cd E:\Docker_files\docs\Warehouse optimization (mimo)\warehouse_optimizer
+venv\Scripts\python.exe manage.py import_new_sales
+venv\Scripts\python.exe manage.py import_new_stock
+```
+
+Или через интерфейс: страница «Настройки» → кнопки «Автозагрузка продаж» / «Автозагрузка остатков».
+
+---
+
 ## Важные замечания
 
 - **Папка `Data/` и `postgres_data/` лежат на хосте**, а не внутри контейнера.
