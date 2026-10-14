@@ -189,6 +189,16 @@
                 <i class="fas fa-sync-alt mr-1"></i> Обновить продажи
             </button>
             <span class="text-xs text-gray-500">Импорт из указанных папок</span>
+            <div class="w-full border-t my-3"></div>
+            <button type="button" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 text-sm"
+               onclick="if(confirm('Автоматически загрузить новые остатки?')) document.getElementById('stock-auto-form').submit();">
+                <i class="fas fa-robot mr-1"></i> Автозагрузка остатков
+            </button>
+            <button type="button" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 text-sm"
+               onclick="if(confirm('Автоматически загрузить новые продажи?')) document.getElementById('sales-auto-form').submit();">
+                <i class="fas fa-robot mr-1"></i> Автозагрузка продаж
+            </button>
+            <span class="text-xs text-gray-500">Только новые файлы, замена по периоду</span>
         </div>
     </div>
 
@@ -212,6 +222,12 @@
     {% csrf_token %}
 </form>
 <form id="sales-form" method="post" action="{% url 'core:sales_refresh' %}" style="display:none">
+    {% csrf_token %}
+</form>
+<form id="stock-auto-form" method="post" action="{% url 'core:stock_refresh_auto' %}" style="display:none">
+    {% csrf_token %}
+</form>
+<form id="sales-auto-form" method="post" action="{% url 'core:sales_refresh_auto' %}" style="display:none">
     {% csrf_token %}
 </form>
 
