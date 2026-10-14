@@ -13,6 +13,8 @@ urlpatterns = [
     path('forecast-models/', views.forecast_models_settings, name='forecast_models_settings'),
     path('stock/refresh/', views.stock_refresh, name='stock_refresh'),
     path('sales/refresh/', views.sales_refresh, name='sales_refresh'),
+    path('stock/refresh-auto/', views.stock_refresh_auto, name='stock_refresh_auto'),
+    path('sales/refresh-auto/', views.sales_refresh_auto, name='sales_refresh_auto'),
     path('notifications/', views.notification_settings, name='notification_settings'),
     path('unit-rounding/', views.unit_rounding_settings, name='unit_rounding_settings'),
 ]

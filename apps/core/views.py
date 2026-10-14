@@ -443,6 +443,36 @@ def stock_refresh(request):
 
 @login_required
 @staff_required
+def stock_refresh_auto(request):
+    """Manual trigger for automatic stock import (same as Celery task)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    try:
+        call_command('import_new_stock')
+        messages.success(request, 'Автоматическая загрузка остатков завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки остатков: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
+def sales_refresh_auto(request):
+    """Manual trigger for automatic sales import (same as Celery task)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    try:
+        call_command('import_new_sales')
+        messages.success(request, 'Автоматическая загрузка продаж завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки продаж: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
 def sales_refresh(request):
     """Manual sales import from configured folder (all .xlsx). No gap-filling."""
     import os
