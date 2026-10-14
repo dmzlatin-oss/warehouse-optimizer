@@ -24,3 +24,6 @@ CORS_ALLOWED_ORIGINS = []
 
 # Development-specific settings
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+# Data directory — files live one level above the project directory
+DATA_DIR = os.environ.get('DATA_DIR', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'Data')))

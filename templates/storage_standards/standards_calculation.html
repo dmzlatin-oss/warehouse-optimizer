@@ -24,7 +24,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 {% endblock %}
 
 {% block content %}
-<div class="flex flex-col" style="height: calc(100vh - 100px);">
+<div class="flex flex-col overflow-hidden" style="height: calc(100vh - 100px);">
     <!-- Header -->
     <div class="flex justify-between items-center mb-3 shrink-0">
         <div class="flex items-center gap-2">
@@ -50,7 +50,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
     <div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 flex flex-wrap gap-1.5 items-center text-xs shrink-0">
         <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48" data-filter>
         <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center"></div>
-        <span id="row-count" class="text-gray-400 ml-auto"></span>
+        <span id="row-count" class="text-gray-400"></span>
         <div class="flex items-center gap-1">
             <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
             <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
@@ -69,15 +69,30 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
     </div>
 
     <!-- Table -->
-    <div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
-            <div id="table-container" class="h-full overflow-y-auto">
-                <table class="w-full text-xs h-full">
-                    <thead class="bg-gray-100 sticky top-0 z-10">
-                        <tr id="header-row"></tr>
-                    </thead>
-                    <tbody id="sku-rows" class="divide-y divide-gray-50"></tbody>
-                </table>
-                <div id="loading" class="py-3 text-center text-gray-400 text-sm">Загрузка...</div>
+    <div id="main-panel" class="flex-1 min-h-0 overflow-hidden flex flex-col">
+        <div id="table-container" class="flex-1 min-h-0 overflow-y-auto">
+            <table class="w-full text-xs">
+                <thead class="bg-gray-100 sticky top-0 z-10">
+                    <tr id="header-row"></tr>
+                </thead>
+                <tbody id="sku-rows" class="divide-y divide-gray-50"></tbody>
+            </table>
+            <div id="loading" class="py-3 text-center text-gray-400 text-sm">Загрузка...</div>
+        </div>
+
+        <!-- Resize handle -->
+        <div id="resize-handle" class="h-1.5 bg-gray-200 hover:bg-gray-300 cursor-row-resize flex items-center justify-center select-none shrink-0">
+            <div class="w-8 h-0.5 bg-gray-400 rounded"></div>
+        </div>
+
+        <!-- Bottom panel: sales + forecast chart -->
+        <div id="bottom-panel" class="shrink-0 bg-white border-t shadow-inner overflow-hidden flex flex-col" style="height: 25vh;">
+            <div class="px-3 py-1 bg-gray-50 border-b flex items-center justify-between text-xs shrink-0">
+                <span class="font-semibold">Продажи и прогноз <span id="selected-sku-label" class="text-blue-600"></span></span>
+                <span id="chart-status" class="text-gray-400">Выберите артикул</span>
+            </div>
+            <div class="flex-1 p-2 min-h-0">
+                <canvas id="sales-chart"></canvas>
             </div>
         </div>
     </div>
@@ -114,22 +129,6 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
                 <button onclick="modelColReset()" class="text-xs text-gray-500 hover:text-gray-800 underline">Сбросить</button>
                 <button onclick="modelColApply()" class="text-xs bg-blue-600 text-white px-2 py-1 rounded">Применить</button>
             </div>
-        </div>
-    </div>
-
-    <!-- Resize handle -->
-    <div id="resize-handle" class="h-1.5 bg-gray-200 hover:bg-gray-300 cursor-row-resize flex items-center justify-center select-none shrink-0">
-        <div class="w-8 h-0.5 bg-gray-400 rounded"></div>
-    </div>
-
-    <!-- Bottom panel: sales + forecast chart -->
-    <div id="bottom-panel" class="shrink-0 bg-white border-t shadow-inner overflow-hidden flex flex-col" style="height: 220px;">
-        <div class="px-3 py-1 bg-gray-50 border-b flex items-center justify-between text-xs shrink-0">
-            <span class="font-semibold">Продажи и прогноз <span id="selected-sku-label" class="text-blue-600"></span></span>
-            <span id="chart-status" class="text-gray-400">Выберите артикул</span>
-        </div>
-        <div class="flex-1 p-2 min-h-0">
-            <canvas id="sales-chart"></canvas>
         </div>
     </div>
 </div>
@@ -443,6 +442,8 @@ function loadSettings() {
                 if (Array.isArray(s.visible_columns) && s.visible_columns.length) visibleCols = s.visible_columns;
                 if (s.column_widths && typeof s.column_widths === 'object') columnWidths = s.column_widths;
                 if (Array.isArray(s.active_filters) && s.active_filters.length) activeFilters = s.active_filters;
+                // Limit to 6 default filters to prevent panel overflow
+                if (activeFilters.length > 6) activeFilters = activeFilters.slice(0, 6);
                 // Ensure the collection filter is always available (per request)
                 if (!activeFilters.includes('f_collection')) activeFilters.push('f_collection');
                 if (s.filter_values && typeof s.filter_values === 'object') filterValues = s.filter_values;
@@ -462,6 +463,8 @@ function loadLocalFallback() {
         const vc = JSON.parse(localStorage.getItem('standards_cols') || 'null'); if (vc) visibleCols = vc;
         const wd = JSON.parse(localStorage.getItem('standards_widths') || 'null'); if (wd) columnWidths = wd;
         const af = JSON.parse(localStorage.getItem('standards_filters') || 'null'); if (af) activeFilters = af;
+        // Limit to 6 default filters to prevent panel overflow
+        if (activeFilters.length > 6) activeFilters = activeFilters.slice(0, 6);
         // Ensure the collection filter is always available (per request)
         if (!activeFilters.includes('f_collection')) activeFilters.push('f_collection');
         const moc = JSON.parse(localStorage.getItem('models_order') || 'null'); if (moc) mmColOrder = moc;
@@ -1273,10 +1276,6 @@ loadSettings().then(() => {
     ALL_COLUMNS.forEach(c => {
         if (c.default && !visibleCols.includes(c.key)) visibleCols.push(c.key);
         if (!columnOrder.includes(c.key)) columnOrder.push(c.key);
-    });
-    // Add new filters that were introduced after the user saved their settings.
-    ALL_FILTERS.forEach(f => {
-        if (!activeFilters.includes(f.key)) activeFilters.push(f.key);
     });
     buildHeader();
     buildColumnPicker();

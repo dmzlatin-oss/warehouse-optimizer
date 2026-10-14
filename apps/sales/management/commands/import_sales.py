@@ -10,6 +10,36 @@ from apps.warehouses.models import Warehouse
 from apps.nomenclature.models import SKU
 
 
+def _ensure_readable_xlsx(file_path):
+    """Если SharedStrings.xml в архиве с заглавной — вернуть нормализованную копию."""
+    import zipfile as _zip
+    with _zip.ZipFile(file_path, 'r') as z:
+        names = z.namelist()
+    has_lower = any(n == 'xl/sharedStrings.xml' for n in names)
+    if has_lower:
+        return file_path
+    has_upper = any(n == 'xl/SharedStrings.xml' for n in names)
+    if not has_upper:
+        return file_path
+
+    dest = file_path + '.normalized.xlsx'
+    with _zip.ZipFile(file_path, 'r') as src:
+        entries = [(item, src.read(item.filename)) for item in src.infolist()]
+    with _zip.ZipFile(dest, 'w', _zip.ZIP_DEFLATED) as target:
+        for info, data in entries:
+            name = 'xl/sharedStrings.xml' if info.filename == 'xl/SharedStrings.xml' else info.filename
+            if name != info.filename:
+                info = _zip.ZipInfo(name, date_time=info.date_time)
+                info.compress_type = _zip.ZIP_DEFLATED
+                info.external_attr = info.external_attr
+            if name.endswith('.xml') or name.endswith('.rels'):
+                text = data.decode('utf-8')
+                text = text.replace('SharedStrings.xml', 'sharedStrings.xml')
+                data = text.encode('utf-8')
+            target.writestr(info, data)
+    return dest
+
+
 class Command(BaseCommand):
     help = 'Import sales from Excel files'
 
@@ -54,17 +84,70 @@ class Command(BaseCommand):
             sku_cache[sku.exchange_code] = sku.id
         
         self.stdout.write(f'  Cached {len(sku_cache)} SKUs')
-        
-        wb = load_workbook(file_path)
+
+        # Normalize archive if SharedStrings.xml has wrong case (openpyxl needs lowercase)
+        file_path = _ensure_readable_xlsx(file_path)
+
+        wb = load_workbook(file_path, read_only=True)
         ws = wb.active
-        headers = [cell.value for cell in ws[1]]
-        
+
+        # Find header row (may not be row 1 due to report metadata rows above)
+        header_row_idx = None
+        expected_keys = ('Заказ клиента / Реализация.Номер', 'Номенклатура.Код обмена')
+        for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=20, values_only=True), start=1):
+            row_set = {str(v).strip() for v in row if v is not None}
+            if all(k in row_set for k in expected_keys):
+                header_row_idx = row_idx
+                break
+
+        if header_row_idx is None:
+            self.stderr.write(self.style.ERROR(f'Header row not found in {os.path.basename(file_path)}'))
+            wb.close()
+            return
+
+        headers = [cell.value for cell in next(ws.iter_rows(min_row=header_row_idx, max_row=header_row_idx))]
+
+        # Collect all data rows in one pass (read-only worksheet iterators are single-use)
+        all_rows = list(ws.iter_rows(min_row=header_row_idx + 1, values_only=True))
+        wb.close()
+
+        min_date = None
+        max_date = None
+        for row in all_rows:
+            data = dict(zip(headers, row))
+            date_str = data.get('Заказ клиента / Реализация.Дата', '')
+            if isinstance(date_str, datetime):
+                d = date_str.date()
+            elif isinstance(date_str, str) and date_str:
+                try:
+                    d = datetime.strptime(date_str, '%d.%m.%Y %H:%M:%S').date()
+                except:
+                    try:
+                        d = datetime.strptime(date_str, '%d.%m.%Y').date()
+                    except:
+                        continue
+            else:
+                continue
+            if min_date is None or d < min_date:
+                min_date = d
+            if max_date is None or d > max_date:
+                max_date = d
+
+        if min_date and max_date:
+            self.stdout.write(f'  Date range: {min_date} to {max_date}')
+            deleted, _ = SalesHistory.objects.filter(
+                warehouse=warehouse,
+                date__gte=min_date,
+                date__lte=max_date
+            ).delete()
+            self.stdout.write(f'  Deleted {deleted} existing records for this range')
+
         batch = []
         created = 0
         errors = 0
         batch_size = 5000
-        
-        for row in ws.iter_rows(min_row=2, values_only=True):
+
+        for row in all_rows:
             try:
                 data = dict(zip(headers, row))
                 

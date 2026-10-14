@@ -74,15 +74,12 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 {% if task.status == 'completed' %}
 <!-- Controls -->
 <!-- Filter / search bar (search always first, then user-configured filters) -->
-<div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 grid grid-cols-[auto_1fr_auto] gap-1.5 items-start text-xs shrink-0">
-    <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48" data-filter>
-    <div id="dynamic-filters" class="flex flex-wrap gap-1.5 items-center"></div>
-    <div class="flex items-center gap-1">
-        <span id="row-count" class="text-gray-400"></span>
-        <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
-        <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray--800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
-        <button onclick="resetFilters()" class="text-gray-500 hover:text-gray--800 px-1" title="Сбросить"><i class="fas fa-times text-xs"></i></button>
-    </div>
+<div class="bg-gray-50 rounded-t border border-b-0 px-2 py-1 flex flex-wrap gap-1.5 items-center text-xs shrink-0">
+    <input type="text" id="f-search" placeholder="Поиск..." class="border rounded px-2 py-1 w-48 shrink-0" data-filter>
+    <span id="row-count" class="text-gray-400 ml-auto"></span>
+    <button onclick="togglePicker('filter-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать фильтры"><i class="fas fa-filter"></i></button>
+    <button onclick="togglePicker('col-picker')" class="text-gray-500 hover:text-gray-800 px-1" title="Выбрать колонки"><i class="fas fa-columns"></i></button>
+    <button onclick="resetFilters()" class="text-gray-500 hover:text-gray-800 px-1" title="Сбросить"><i class="fas fa-times text-xs"></i></button>
 </div>
 
 <!-- Filter picker -->
@@ -501,17 +498,25 @@ function buildFilterPicker() {
 }
 
 function buildDynamicFilters() {
-    const container = document.getElementById('dynamic-filters');
-    if (activeFilters.length === 0) { container.innerHTML = ''; return; }
-    container.innerHTML = ALL_FILTERS.filter(f => activeFilters.includes(f.key)).map(f => {
+    const search = document.getElementById('f-search');
+    const container = search.parentElement;
+    // Remove previously rendered dynamic filters
+    container.querySelectorAll('[data-dynamic-filter]').forEach(el => el.remove());
+    if (activeFilters.length === 0) return;
+    const html = ALL_FILTERS.filter(f => activeFilters.includes(f.key)).map(f => {
         if (f.type === 'text') {
-            return `<input type="text" id="${f.key}" placeholder="${f.label}..." value="${filterValues[f.key] || ''}" class="border rounded px-2 py-1 w-32" data-filter>`;
+            return `<input type="text" id="${f.key}" placeholder="${f.label}..." value="${filterValues[f.key] || ''}" class="border rounded px-2 py-1 w-32" data-filter data-dynamic-filter>`;
         }
         const opts = f.options.map(o => `<option value="${o}" ${filterValues[f.key] === o ? 'selected' : ''}>${o}</option>`).join('');
-        return `<select id="${f.key}" class="border rounded px-1 py-1" data-filter><option value="">${f.label}</option>${opts}</select>`;
+        return `<select id="${f.key}" class="border rounded px-1 py-1" data-filter data-dynamic-filter><option value="">${f.label}</option>${opts}</select>`;
     }).join('');
+    // Insert filters as direct children of the container, right after the search
+    // input, so they participate in the same flex-wrap flow.  The key is that
+    // they must NOT be wrapped in an intermediate container — they need to be
+    // siblings of the search input so flex-wrap places them correctly.
+    search.insertAdjacentHTML('afterend', html);
     // Re-bind filter events
-    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+    document.querySelectorAll('[data-dynamic-filter]').forEach(el => {
         if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') { resetAndLoad(); saveSettings(); } });
         else el.addEventListener('change', () => { resetAndLoad(); saveSettings(); });
     });
@@ -748,7 +753,7 @@ function resetAndLoad() {
 
 function resetFilters() {
     document.getElementById('f-search').value = '';
-    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => el.value = '');
+    document.querySelectorAll('[data-dynamic-filter]').forEach(el => el.value = '');
     resetAndLoad();
 }
 
@@ -810,7 +815,7 @@ function csrfTokenAssort() { return document.cookie.match(/csrftoken=([^;]+)/)?.
 
 function collectFilterValues() {
     const vals = {};
-    document.querySelectorAll('#dynamic-filters [data-filter]').forEach(el => {
+    document.querySelectorAll('[data-dynamic-filter]').forEach(el => {
         if (el.value !== undefined && el.value !== '') vals[el.id] = el.value;
     });
     return vals;
