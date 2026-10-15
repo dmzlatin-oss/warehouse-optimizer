@@ -1184,6 +1184,17 @@ EXPORT_COLUMNS = [
     ('sku__surface_type', 'Фактура', 'Тип поверхности (матовый, глянцевый)'),
     ('sku__price_segment', 'Сегмент', 'Ценовой сегмент (Premium, Medium, Economy)'),
     ('sku__shipping_place', 'Площадка отгрузки', 'Место отгрузки товара'),
+    ('sku__flagship', 'Флагман', 'Признак флагманского товара'),
+    ('sku__is_active', 'Акт. ассортимент', 'Товар в активном ассортименте'),
+    ('division', 'Подразделение', 'Подразделение'),
+    ('abc_comp', 'ABC комп', 'ABC комплексная классификация'),
+    ('orders', 'Заказы', 'Количество заказов за период'),
+    ('clients', 'Клиенты', 'Количество клиентов за период'),
+    ('sku__package_type', 'Тип упаковки', 'Тип упаковки товара'),
+    ('sku__unit_of_measure_ax', 'Ед.изм АХ', 'Единица измерения для АХ'),
+    ('sku__collection_year', 'Год коллекции', 'Год коллекции товара'),
+    ('sku__discontinued', 'Снят с пр-ва', 'Снят ли товар с производства'),
+    ('sku__made_to_order', 'Под заказ', 'Производится ли под заказ'),
     # Optimization fields
     ('selected', 'Включен в матрицу', 'Включен ли товар в ассортиментную матрицу'),
     ('auto_selected', 'Автоматический выбор', 'Выбран автоматически алгоритмом оптимизации'),
@@ -1309,12 +1320,21 @@ def task_export_download(request, pk):
                     if obj is None:
                         break
                 value = str(obj) if obj is not None else ''
-            elif col_key in ('core_significance', 'local_demand_index'):
+            elif col_key in ('core_significance', 'local_demand_index', 'abc_comp'):
                 # Поля лежат на AssortmentResultItem, а не на AssortmentStandard.
                 ri = item.result_item
                 value = getattr(ri, col_key, None) if ri else None
                 if value is None:
                     value = ''
+            elif col_key in ('orders', 'clients'):
+                # JSON-поля из task.result
+                r = task.result or {}
+                if col_key == 'orders':
+                    d = r.get('order_counts', {})
+                else:
+                    d = r.get('client_counts', {})
+                sku_id = str(item.sku.id)
+                value = d.get(sku_id, 0)
             else:
                 value = getattr(item, col_key, '')
                 if value is None:

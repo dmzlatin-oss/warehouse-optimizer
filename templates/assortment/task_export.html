@@ -37,7 +37,7 @@
                     <div class="mb-4">
                         <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Номенклатура</h3>
                         {% for key, label, desc in columns %}
-                        {% if key|slice:":4" == "sku_" %}
+                        {% if key|slice:":4" == "sku_" or key == "sku__package_type" or key == "sku__unit_of_measure_ax" or key == "sku__collection_year" or key == "sku__discontinued" or key == "sku__made_to_order" %}
                         <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
                             <input type="checkbox" name="columns" value="{{ key }}"
                                    {% if key in default_columns %}checked{% endif %}
@@ -55,7 +55,7 @@
                     <div class="mb-4">
                         <h3 class="text-xs font-semibold text-gray-500 uppercase mb-2">Оптимизация</h3>
                         {% for key, label, desc in columns %}
-                        {% if key == "selected" or key == "auto_selected" or key == "demand_value" or key == "demand_share" or key == "is_new" or key == "abc_div" or key == "core_significance" or key == "local_demand_index" %}
+                        {% if key == "selected" or key == "auto_selected" or key == "demand_value" or key == "demand_share" or key == "is_new" or key == "abc_div" or key == "core_significance" or key == "local_demand_index" or key == "allowed_shipment_in_boxes" or key == "standard_package_size" or key == "box_package_size" or key == "flagship" or key == "is_active" or key == "abc_comp" or key == "orders" or key == "clients" or key == "division" %}
                         <label class="flex items-start gap-3 py-1.5 cursor-pointer hover:bg-gray-50 rounded px-2">
                             <input type="checkbox" name="columns" value="{{ key }}"
                                    {% if key in default_columns %}checked{% endif %}
