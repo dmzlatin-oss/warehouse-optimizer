@@ -1294,7 +1294,7 @@ def task_export_download(request, pk):
 
     # Get data
     items = AssortmentStandard.objects.filter(task=task).select_related(
-        'sku', 'sku__business_line', 'sku__product_group'
+        'sku', 'sku__business_line', 'sku__product_group', 'result_item'
     ).order_by('sku__exchange_code')
 
     # Write data rows
@@ -1309,6 +1309,12 @@ def task_export_download(request, pk):
                     if obj is None:
                         break
                 value = str(obj) if obj is not None else ''
+            elif col_key in ('core_significance', 'local_demand_index'):
+                # Поля лежат на AssortmentResultItem, а не на AssortmentStandard.
+                ri = item.result_item
+                value = getattr(ri, col_key, None) if ri else None
+                if value is None:
+                    value = ''
             else:
                 value = getattr(item, col_key, '')
                 if value is None:
