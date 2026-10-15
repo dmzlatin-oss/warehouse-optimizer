@@ -364,12 +364,23 @@ def run_assortment_optimization_task(self, task_id):
                 new_products.add(fd['sku_id'])
 
         # --- Save results ---
-        # ALL SKUs from sales (not just selected ones)
+        # ALL SKUs from sales (not just selected ones), plus all SKUs with stock
+        # over the entire loaded period, plus all active SKUs regardless of
+        # whether they have sales or stock in this division.
         all_sku_ids = set()
         for bl_name, bl_sales_list in bl_sales.items():
             for sale in bl_sales_list:
                 all_sku_ids.add(sale.sku_id)
-        
+        from apps.stock.models import StockLevel as _StockLevel
+        all_sku_ids.update(
+            _StockLevel.objects.filter(warehouse__division=task.division)
+            .values_list('sku_id', flat=True)
+        )
+        from apps.nomenclature.models import SKU as _SKU
+        all_sku_ids.update(
+            _SKU.objects.filter(is_active=True).values_list('id', flat=True)
+        )
+
         # Compute revenue per SKU from all business lines
         sku_revenue_all = defaultdict(Decimal)
         for bl_name, bl_sales_list in bl_sales.items():
