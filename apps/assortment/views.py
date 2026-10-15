@@ -1213,6 +1213,9 @@ EXPORT_COLUMNS = [
     ('allowed_shipment_in_boxes', 'Коробочная отгрузка', 'Разрешена ли отгрузка в коробках'),
     ('standard_package_size', 'Размер паллеты', 'Размер стандартной упаковки (паллета)'),
     ('box_package_size', 'Размер коробки', 'Размер коробочной упаковки'),
+    # Significance & local demand (added after initial export)
+    ('core_significance', 'Значимость', 'Порог входа в матрицу (%)'),
+    ('local_demand_index', 'Локальный спрос', 'Отношение продаж подразделения к группе компаний'),
     # User corrections
     ('comment', 'Комментарий', 'Пользовательский комментарий'),
     ('user_safety_stock', 'SS (ручн.)', 'Страховой запас, скорректированный вручную'),
@@ -1228,6 +1231,7 @@ DEFAULT_EXPORT_COLUMNS = [
     'selected', 'abc_div', 'demand_type', 'adi', 'cv2',
     'forecast_model', 'mape', 'forecast_m1', 'forecast_m2', 'forecast_m3',
     'safety_stock', 'reorder_point', 'max_stock',
+    'core_significance', 'local_demand_index',
 ]
 
 
