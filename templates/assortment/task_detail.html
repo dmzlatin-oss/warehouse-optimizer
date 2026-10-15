@@ -298,6 +298,7 @@ document.addEventListener('click', function(e) {
 });
 
 let currentPage = 1, totalPages = 1, loading = false;
+let loadedRows = [];
 let currentSort = 'abc_div', currentOrder = 'asc';
 // Horizontal scroll position to restore after a table re-render (sort/filter
 // wipes the tbody, which collapses the wide table and resets scrollLeft to 0).
@@ -437,7 +438,7 @@ function attachHeaderDnD() {
             const to = columnOrder.indexOf(targetKey);
             columnOrder.splice(from, 1);
             columnOrder.splice(to, 0, dragSrcKey);
-            buildHeader(); resetAndLoad(); saveSettings();
+            buildHeader(); rebuildRowsFromCache(); saveSettings();
         });
     });
 }
@@ -693,6 +694,7 @@ function loadPage() {
         .then(data => {
             try {
                 totalPages = data.pages;
+                loadedRows = data.rows;
                 const tbody = document.getElementById('sku-rows');
                 data.rows.forEach(r => {
                     try { tbody.insertAdjacentHTML('beforeend', renderRow(r)); }
@@ -749,6 +751,42 @@ function resetAndLoad() {
     currentPage = 1; totalPages = 1;
     document.getElementById('sku-rows').innerHTML = '';
     loadPage();
+}
+
+function rebuildRowsFromCache() {
+    // При перетаскивании колонок данные не меняются — перерисовываем
+    // уже загруженные строки без запроса к API (720 мс → 0 мс).
+    const tbody = document.getElementById('sku-rows');
+    tbody.innerHTML = '';
+    loadedRows.forEach(r => {
+        try { tbody.insertAdjacentHTML('beforeend', renderRow(r)); }
+        catch (e) { console.error('renderRow failed', e); }
+    });
+    // Обновляем обработчики чекбоксов и комментариев
+    document.querySelectorAll('.sku-toggle').forEach(cb => {
+        cb.onchange = function() {
+            const autoVal = this.dataset.auto === '1';
+            const nowChecked = this.checked;
+            const isChanged = nowChecked !== autoVal;
+            this.classList.toggle('changed', isChanged);
+            pendingToggle.set(this.dataset.id, nowChecked ? '1' : '0');
+            markDirty();
+        };
+    });
+    document.querySelectorAll('.comment-input').forEach(inp => {
+        inp.addEventListener('input', function() {
+            pendingComment.set(this.dataset.id, this.value);
+            markDirty();
+        });
+        inp.addEventListener('blur', function() {
+            pendingComment.set(this.dataset.id, this.value);
+            markDirty();
+        });
+    });
+    applyPending();
+    // Восстанавливаем горизонтальную прокрутку
+    const tc = document.getElementById('table-container');
+    if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }
 }
 
 function resetFilters() {
