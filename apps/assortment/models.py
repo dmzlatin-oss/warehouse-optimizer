@@ -118,8 +118,7 @@ class AssortmentResultItem(TimestampedModel):
         ]
 
     def __str__(self):
-        sel = self.result_item.selected if self.result_item else False
-        return f"{self.sku} - {'Включен' if sel else 'Исключен'}"
+        return f"{self.sku} - {'Включен' if self.selected else 'Исключен'}"
 
 
 class AssortmentUserSettings(TimestampedModel):

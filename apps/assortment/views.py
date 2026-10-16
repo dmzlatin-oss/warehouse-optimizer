@@ -95,6 +95,20 @@ def task_detail_api(request, pk):
 
     items = AssortmentStandard.objects.filter(task=task).select_related(
         'sku', 'sku__business_line', 'sku__product_group', 'result_item'
+    ).values(
+        'is_new',
+        'sku__id', 'sku__exchange_code', 'sku__article', 'sku__name',
+        'sku__is_active', 'sku__unit_of_measure', 'sku__series',
+        'sku__collection', 'sku__size', 'sku__colour', 'sku__surface_type',
+        'sku__price_segment', 'sku__is_new', 'sku__flagship_collection',
+        'sku__allowed_shipment_in_boxes', 'sku__standard_package_size',
+        'sku__box_package_size', 'sku__collection_year', 'sku__discontinued',
+        'sku__made_to_order', 'sku__package_type', 'sku__unit_of_measure_ax',
+        'sku__business_line__name', 'sku__product_group__name',
+        'result_item__comment', 'result_item__selected',
+        'result_item__auto_selected', 'result_item__core_significance',
+        'result_item__core_significance_base', 'result_item__local_demand_index',
+        'result_item__demand_value',
     )
 
     if search:
@@ -149,59 +163,55 @@ def task_detail_api(request, pk):
     f_flagship = request.GET.get('f_flagship', '').strip()
 
     def build_row(item):
-        s = item.sku
-        sid = str(s.id)
-        is_new = item.is_new or s.is_new or s.made_to_order
+        sid = str(item['sku__id'])
+        is_new = item['is_new'] or item['sku__is_new'] or item['sku__made_to_order']
         return {
-            'id': s.id,
-            'code': s.exchange_code,
-            'article': s.article,
-            'name': s.name,
-            'active_article': s.is_active,
-            'uom': s.unit_of_measure,
+            'id': item['sku__id'],
+            'code': item['sku__exchange_code'],
+            'article': item['sku__article'],
+            'name': item['sku__name'],
+            'active_article': item['sku__is_active'],
+            'uom': item['sku__unit_of_measure'],
             'division': task.division,
-            'bl': str(s.business_line) if s.business_line else '',
-            'pg': str(s.product_group) if s.product_group else '',
-            'series': s.series,
-            'collection': s.collection,
-            'size': s.size,
-            'colour': s.colour,
-            'surface': s.surface_type,
-            'segment': s.price_segment,
+            'bl': item['sku__business_line__name'] or '',
+            'pg': item['sku__product_group__name'] or '',
+            'series': item['sku__series'],
+            'collection': item['sku__collection'],
+            'size': item['sku__size'],
+            'colour': item['sku__colour'],
+            'surface': item['sku__surface_type'],
+            'segment': item['sku__price_segment'],
             'is_new': is_new,
-            'flagship': s.flagship_collection,
-            'allowed_shipment_in_boxes': s.allowed_shipment_in_boxes,
-            'standard_package_size': float(s.standard_package_size or 0),
-            'box_package_size': float(s.box_package_size or 0),
-            'collection_year': s.collection_year,
-            'discontinued': bool(s.discontinued),
-            'made_to_order': bool(s.made_to_order),
-            'package_type': s.package_type or '',
-            'unit_of_measure_ax': s.unit_of_measure_ax or '',
+            'flagship': item['sku__flagship_collection'],
+            'allowed_shipment_in_boxes': item['sku__allowed_shipment_in_boxes'],
+            'standard_package_size': float(item['sku__standard_package_size'] or 0),
+            'box_package_size': float(item['sku__box_package_size'] or 0),
+            'collection_year': item['sku__collection_year'],
+            'discontinued': bool(item['sku__discontinued']),
+            'made_to_order': bool(item['sku__made_to_order']),
+            'package_type': item['sku__package_type'] or '',
+            'unit_of_measure_ax': item['sku__unit_of_measure_ax'] or '',
             'abc_div': abc_div_map.get(sid, '-'),
             'abc_comp': abc_comp_map.get(sid, '-'),
             'orders': order_counts.get(sid, 0),
             'clients': client_counts.get(sid, 0),
-            'comment': (item.result_item.comment if item.result_item else '') or '',
-            'selected': bool(item.result_item.selected) if item.result_item else False,
-            'auto_selected': bool(item.result_item.auto_selected) if item.result_item else False,
+            'comment': item['result_item__comment'] or '',
+            'selected': bool(item['result_item__selected']),
+            'auto_selected': bool(item['result_item__auto_selected']),
             # Core significance: the lowest matrix target at which the article enters.
             # Null means the parallel sweep has not been run for this document - which
             # is not the same as "unimportant", so the UI must not colour it.
-            'core_significance': (item.result_item.core_significance
-                                  if item.result_item else None),
-            'core_significance_base': (item.result_item.core_significance_base
-                                       if item.result_item else None),
+            'core_significance': item['result_item__core_significance'],
+            'core_significance_base': item['result_item__core_significance_base'],
             # Local demand index: division sales vs group sales within the same
             # (series, group, size) combination. Null means either no sales in
             # the division (bad indicator) or no sales in the group at all.
-            'local_demand_index': (item.result_item.local_demand_index
-                                   if item.result_item else None),
+            'local_demand_index': item['result_item__local_demand_index'],
             # demand_value is needed by the local_demand_index filter to
             # distinguish "no sales in division" (bad indicator) from
             # "no sales in group at all" (nothing to compare).
-            'demand_value': (item.result_item.demand_value
-                             if item.result_item else 0),
+            'demand_value': (item['result_item__demand_value']
+                             if item['result_item__demand_value'] is not None else 0),
         }
 
     rows = [build_row(item) for item in all_items]
