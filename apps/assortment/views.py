@@ -1246,6 +1246,60 @@ DEFAULT_EXPORT_COLUMNS = [
 ]
 
 
+def _export_cell_style(col_key, value):
+    """Map UI color indicators to openpyxl PatternFill/Font.
+
+    Returns (fill, font) — fill is a PatternFill or None, font is a Font or None.
+    Mirrors the exact color bands used in task_detail.html renderRow().
+    """
+    from openpyxl.styles import PatternFill, Font
+
+    GREEN_BG = PatternFill(start_color='22C55E', end_color='22C55E', fill_type='solid')   # bg-green-600
+    GREEN_MID = PatternFill(start_color='86EFAC', end_color='86EFAC', fill_type='solid')  # bg-green-400
+    AMBER_BG = PatternFill(start_color='FDE047', end_color='FDE047', fill_type='solid')  # bg-amber-300
+    RED_BG = PatternFill(start_color='F87171', end_color='F87171', fill_type='solid')     # bg-red-400
+    DARK_RED_BG = PatternFill(start_color='991B1B', end_color='991B1B', fill_type='solid')  # bg-red-800
+    GRAY_BG = PatternFill(start_color='F3F4F6', end_color='F3F4F6', fill_type='solid')   # bg-gray-100
+    WHITE_FONT = Font(color='FFFFFF')
+    GREEN_FONT = Font(color='166534')   # text-green-950
+    AMBER_FONT = Font(color='78350F')   # text-amber-950
+    GRAY_FONT = Font(color='9CA3AF')    # text-gray-300
+    BLACK_FONT = Font(color='000000')
+
+    if col_key in ('abc_div', 'abc_comp'):
+        if value == 'A': return (GREEN_BG, WHITE_FONT)
+        if value == 'B': return (AMBER_BG, BLACK_FONT)
+        if value == 'C': return (RED_BG, WHITE_FONT)
+
+    if col_key in ('selected', 'auto_selected'):
+        if value: return (GREEN_BG, WHITE_FONT)
+        return (RED_BG, WHITE_FONT)
+
+    if col_key == 'core_significance':
+        if value is None: return (GRAY_BG, GRAY_FONT)
+        try: v = float(value)
+        except: return (None, None)
+        if v <= 50: return (GREEN_BG, WHITE_FONT)
+        if v <= 70: return (GREEN_MID, GREEN_FONT)
+        if v <= 85: return (AMBER_BG, AMBER_FONT)
+        return (RED_BG, WHITE_FONT)
+
+    if col_key == 'local_demand_index':
+        if value is None: return (GRAY_BG, GRAY_FONT)
+        try: v = float(value)
+        except: return (None, None)
+        if v >= 1.5: return (GREEN_BG, WHITE_FONT)
+        if v >= 1.2: return (GREEN_MID, GREEN_FONT)
+        if v >= 0.5: return (AMBER_BG, AMBER_FONT)
+        return (RED_BG, WHITE_FONT)
+
+    if col_key in ('is_new', 'flagship', 'active_article', 'discontinued', 'made_to_order'):
+        if value: return (GREEN_BG, WHITE_FONT)
+        return (GRAY_BG, GRAY_FONT)
+
+    return (None, None)
+
+
 @login_required
 def task_export(request, pk):
     """Show export column selection form."""
@@ -1320,7 +1374,7 @@ def task_export_download(request, pk):
                     if obj is None:
                         break
                 value = str(obj) if obj is not None else ''
-            elif col_key in ('core_significance', 'local_demand_index', 'abc_comp'):
+            elif col_key in ('core_significance', 'local_demand_index', 'abc_comp', 'selected', 'auto_selected'):
                 # Поля лежат на AssortmentResultItem, а не на AssortmentStandard.
                 ri = item.result_item
                 value = getattr(ri, col_key, None) if ri else None
@@ -1341,8 +1395,12 @@ def task_export_download(request, pk):
                     value = ''
 
             ws.cell(row=row_idx, column=col_idx, value=value)
-
-    # Auto-fit column widths
+            fill, font = _export_cell_style(col_key, value)
+            cell = ws.cell(row=row_idx, column=col_idx)
+            if fill is not None:
+                cell.fill = fill
+            if font is not None:
+                cell.font = font
     for col_idx, col_key in enumerate(selected_columns, 1):
         max_length = len(col_map.get(col_key, col_key))
         for row_idx in range(2, min(52, len(items) + 2)):  # Sample first 50 rows

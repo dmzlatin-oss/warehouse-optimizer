@@ -95,17 +95,12 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 <!-- Core significance legend: the colour is the only place the reader learns what
      the thresholds mean, so it sits above the table rather than in a tooltip. -->
 <div id="sig-legend" class="hidden px-3 py-2 bg-teal-50 border-t text-[11px] text-gray-600">
-    <b class="text-gray-700">Значимость</b> — считается вместе с матрицей, отдельного запуска нет.
-    Показывает наименьший порог покрытия, при котором артикул ещё попадает в матрицу:
-    чем ниже порог, тем важнее позиция и тем ближе к ядру.
     <span class="ml-1">
         <span class="inline-block px-1.5 rounded bg-green-600 text-white font-semibold">&le;50%</span>
         <span class="ml-1 inline-block px-1.5 rounded bg-green-400 text-green-950 font-semibold">51–70%</span>
         <span class="ml-1 inline-block px-1.5 rounded bg-amber-300 text-amber-950">71–85%</span>
         <span class="ml-1 inline-block px-1.5 rounded bg-red-400 text-white font-semibold">86–95%</span>
-        <span class="ml-2 text-gray-500">ядро → самый слабый</span>
     </span>
-    <span class="ml-2 text-gray-500">Прочерк — расчёт не отнёс артикул ни к одному порогу.</span>
 </div>
 
 <!-- Table -->
