@@ -160,6 +160,18 @@ def compute_significance(bl_inputs, base_target=95, timeout=120, progress=None):
             if progress:
                 progress(line_name, target, len(selected), coverage)
 
+            # Early exit: when the solver has placed every input SKU in the
+            # matrix and those SKU already cover the whole period, every higher
+            # target is constrained harder, so the optimum cannot shrink back
+            # below "all SKU". The entry thresholds are already recorded for the
+            # current target; the remaining targets can only repeat the same
+            # selection, so the sweep stops here.
+            if selected == set(skus) and coverage == 100.0:
+                for remaining_target in SIGNIFICANCE_TARGETS[SIGNIFICANCE_TARGETS.index(target) + 1:]:
+                    trace.append({'line': line_name, 'target': remaining_target,
+                                  'skus': len(skus), 'coverage': 100.0})
+                break
+
         logger.info('  significance: %s scored, %d SKUs', line_name, len(skus))
 
     return entry, trace
