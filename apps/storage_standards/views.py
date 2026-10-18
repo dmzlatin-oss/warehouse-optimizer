@@ -411,7 +411,7 @@ def standards_model_mape_api(request, task_id):
             'shipping_place': sku.shipping_place,
             'package_type': sku.package_type,
             'unit_of_measure': sku.unit_of_measure,
-            'is_new': b(s.is_new),
+            'is_new': b(s.is_new),  # AssortmentStandard.is_new (расчётный)
             'flagship_collection': b(sku.flagship_collection),
             'discontinued': b(sku.discontinued),
             'made_to_order': b(sku.made_to_order),
@@ -846,7 +846,7 @@ def _calculate_all_standards(task, recalculate=False):
         if not in_matrix.get(sid, False):
             batch.append(AssortmentStandard(
                 task=task, sku=sku,
-                is_new=bool(sku.is_new),
+                is_new=False,  # SKU outside matrix: norms are zeroed anyway
                 abc_div='',
                 demand_type='', adi=0, cv2=0,
                 forecast_model='-', mape=0,

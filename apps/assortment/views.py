@@ -100,7 +100,7 @@ def task_detail_api(request, pk):
         'sku__id', 'sku__exchange_code', 'sku__article', 'sku__name',
         'sku__is_active', 'sku__unit_of_measure', 'sku__series',
         'sku__collection', 'sku__size', 'sku__colour', 'sku__surface_type',
-        'sku__price_segment', 'sku__is_new', 'sku__flagship_collection',
+        'sku__price_segment', 'sku__flagship_collection',
         'sku__allowed_shipment_in_boxes', 'sku__standard_package_size',
         'sku__box_package_size', 'sku__collection_year', 'sku__discontinued',
         'sku__made_to_order', 'sku__package_type', 'sku__unit_of_measure_ax',
@@ -164,7 +164,7 @@ def task_detail_api(request, pk):
 
     def build_row(item):
         sid = str(item['sku__id'])
-        is_new = item['is_new'] or item['sku__is_new'] or item['sku__made_to_order']
+        is_new = item['is_new']
         return {
             'id': item['sku__id'],
             'code': item['sku__exchange_code'],
@@ -618,12 +618,13 @@ def task_edit(request, pk):
             channels = _get_setting('default_channels', list(all_channels))
 
         # Update task
+        include_new = request.POST.get('include_new') == 'true'
         representative_wh = Warehouse.objects.filter(division=division).first()
         task.warehouse = representative_wh
         task.division = division
         task.target_coverage = target_coverage
         task.optimization_criterion = criterion
-        task.params = {'date_from': date_from, 'date_to': date_to, 'channels': channels}
+        task.params = {'date_from': date_from, 'date_to': date_to, 'channels': channels, 'include_new': include_new}
         task.save()
 
         # Clear and recalculate (atomic delete+reset; optimization kept outside)
@@ -713,11 +714,12 @@ def run_optimization(request):
             messages.error(request, 'Некорректные даты')
             return redirect('assortment:run_optimization')
 
+        include_new = request.POST.get('include_new') == 'true'
         representative_wh = Warehouse.objects.filter(division=division).first()
         task = AssortmentTask.objects.create(
             warehouse=representative_wh, division=division,
             target_coverage=target_coverage, optimization_criterion=criterion,
-            params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels},
+            params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels, 'include_new': include_new},
             status='pending',
         )
         run_assortment_optimization_task(task.id)

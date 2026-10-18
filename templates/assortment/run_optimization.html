@@ -55,6 +55,15 @@
             </div>
 
             <div class="mb-6">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="include_new" value="true" checked
+                           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                    <span class="text-sm font-medium text-gray-700">Учитывать новинки в оптимизации</span>
+                </label>
+                <p class="text-xs text-gray-500 mt-1">Если отключено — новинки исключаются из расчёта, но остаются в таблице с пометкой «Новинка»</p>
+            </div>
+
+            <div class="mb-6">
                 <label class="block text-sm font-medium text-gray-700 mb-2">Каналы сбыта</label>
                 <div class="flex flex-wrap gap-3 p-3 border rounded-lg bg-gray-50">
                     {% for ch in all_channels %}

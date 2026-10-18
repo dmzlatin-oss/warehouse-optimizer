@@ -182,7 +182,7 @@ def coverage_period_settings(request):
 
     if request.method == 'POST':
         division = request.POST.get('division')
-        for abc_class in ['A', 'B', 'C']:
+        for abc_class in ['A', 'B', 'C', 'New']:
             period = safe_int(request.POST.get(f'coverage_period_{abc_class}', 45), 45, lo=0, hi=100000)
             _set_setting(f'coverage_{division}_{abc_class}', period,
                          f'Период покрытия для {division} / ABC {abc_class}')
@@ -199,6 +199,7 @@ def coverage_period_settings(request):
             'A': _get_setting(f'coverage_{div}_A', 45),
             'B': _get_setting(f'coverage_{div}_B', 45),
             'C': _get_setting(f'coverage_{div}_C', 45),
+            'New': _get_setting(f'coverage_{div}_New', 45),
         })
 
     return render(request, 'settings/coverage_period_settings.html', {

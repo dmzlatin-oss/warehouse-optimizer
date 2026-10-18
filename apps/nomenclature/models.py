@@ -75,7 +75,6 @@ class SKU(TimestampedModel):
     surface_type = models.CharField(max_length=50, blank=True, verbose_name='Тип поверхности')
 
     is_active = models.BooleanField(default=True, verbose_name='Активный')
-    is_new = models.BooleanField(default=False, verbose_name='Новинка')
     allowed_shipment_in_boxes = models.BooleanField(default=False, verbose_name='Отгрузка в коробках')
     flagship_collection = models.BooleanField(default=False, verbose_name='Флагманская коллекция')
     discontinued = models.BooleanField(default=False, verbose_name='Снят с производства')

@@ -147,6 +147,39 @@ def run_assortment_optimization_task(self, task_id):
 
         logger.info(f"Task {task_id}: division={task.division}, business_lines={list(bl_sales.keys())}")
 
+        # --- Calculate new products BEFORE the optimization loop ---
+        # Needed to exclude new products from orders when include_new=False.
+        # Uses the same logic as the result-saving section below.
+        from dateutil.relativedelta import relativedelta
+        from django.db.models import Max, Min
+
+        include_new = params.get('include_new', True)
+        if date_to:
+            cutoff_date = date_to - relativedelta(months=new_months)
+        else:
+            last_sale_date = sales.aggregate(last=Max('date'))['last']
+            if last_sale_date:
+                cutoff_date = last_sale_date - relativedelta(months=new_months)
+            else:
+                cutoff_date = timezone.now().date() - relativedelta(months=new_months)
+
+        first_dates = StockLevel.objects.filter(
+            warehouse__division=task.division,
+            stock_quantity__gt=0
+        ).values('sku_id').annotate(
+            first_date=Min('date')
+        )
+        first_stock_dates = {fd['sku_id']: fd['first_date'] for fd in first_dates if fd['first_date']}
+        history_start = StockLevel.objects.filter(
+            warehouse__division=task.division
+        ).aggregate(start=Min('date'))['start']
+        new_products = set()
+        for fd in first_dates:
+            if fd['first_date'] and fd['first_date'] > cutoff_date:
+                new_products.add(fd['sku_id'])
+
+        logger.info(f"Task {task_id}: {len(new_products)} new products, include_new={include_new}")
+
         # --- Run optimization per business line ---
         all_selected = set()
         all_fulfilled_orders = set()
@@ -171,6 +204,11 @@ def run_assortment_optimization_task(self, task_id):
                 if not sale.sku.is_active or sale.sku.discontinued:
                     continue
 
+                # If include_new is False, remove new products from the order
+                # (Variant B: order stays, new SKUs removed from its composition)
+                if not include_new and sid in new_products:
+                    continue
+
                 order_skus[on].add(sid)
                 order_clients[on].add(sale.client_code)
 
@@ -184,6 +222,13 @@ def run_assortment_optimization_task(self, task_id):
                     order_value[on] += sale.gross_profit
 
                 sku_total[sid] += sale.revenue
+
+            # Remove empty orders (all SKUs were new products)
+            empty_orders = [on for on, sids in order_skus.items() if not sids]
+            for on in empty_orders:
+                del order_skus[on]
+                del order_value[on]
+                order_clients.pop(on, None)
 
             total_orders = len(order_skus)
             total_value = sum(order_value.values())
@@ -329,42 +374,10 @@ def run_assortment_optimization_task(self, task_id):
         order_counts = {str(k): v for k, v in sku_order_cnt.items()}
         client_counts = {str(k): len(v) for k, v in sku_client_cnt.items()}
 
-        # --- New product flag (based on first stock date in this division) ---
-        # Cutoff = date_to minus N months (or last sales date if no date_to)
-        from dateutil.relativedelta import relativedelta
-        from django.db.models import Max, Min
-
-        if date_to:
-            cutoff_date = date_to - relativedelta(months=new_months)
-        else:
-            last_sale_date = sales.aggregate(last=Max('date'))['last']
-            if last_sale_date:
-                cutoff_date = last_sale_date - relativedelta(months=new_months)
-            else:
-                cutoff_date = timezone.now().date() - relativedelta(months=new_months)
-
-        first_dates = StockLevel.objects.filter(
-            warehouse__division=task.division,
-            stock_quantity__gt=0
-        ).values('sku_id').annotate(
-            first_date=Min('date')
-        )
-        # First stock date per SKU (min date with stock_quantity > 0). Used by
-        # the norms calculation to slide the forecast/demand window for new
-        # items that first appeared mid-period (avoids zero-filled history).
-        first_stock_dates = {fd['sku_id']: fd['first_date'] for fd in first_dates if fd['first_date']}
-        # Start of the loaded stock history for this division. If a SKU already
-        # had stock at this point it is NOT a "new" item even if sales only
-        # started later within the chosen calculation window.
-        history_start = StockLevel.objects.filter(
-            warehouse__division=task.division
-        ).aggregate(start=Min('date'))['start']
-        new_products = set()
-        for fd in first_dates:
-            if fd['first_date'] and fd['first_date'] > cutoff_date:
-                new_products.add(fd['sku_id'])
-
         # --- Save results ---
+        # new_products, first_stock_dates, history_start are computed above
+        # (before the optimization loop) so they can also be used to exclude
+        # new products from orders when include_new=False.
         # ALL SKUs from sales (not just selected ones), plus all SKUs with stock
         # over the entire loaded period, plus all active SKUs regardless of
         # whether they have sales or stock in this division.
@@ -480,6 +493,8 @@ def run_assortment_optimization_task(self, task_id):
             'order_counts': order_counts,
             'client_counts': client_counts,
             'new_products': list(new_products),
+            'new_products_count': len(new_products),
+            'include_new': include_new,
             'first_stock_dates': {str(k): str(v) for k, v in first_stock_dates.items()},
             'history_start': str(history_start) if history_start else None,
             'date_from': str(date_from) if date_from else None,

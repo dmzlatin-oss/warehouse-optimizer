@@ -10,7 +10,7 @@
 </div>
 
 <h1 class="text-2xl font-bold mb-6">Период покрытия по подразделениям и ABC</h1>
-<p class="text-sm text-gray-500 mb-4">На сколько дней после поставки формировать запас (дни)</p>
+<p class="text-sm text-gray-500 mb-4">На сколько дней после поставки формировать запас (дни). Новинки — отдельная колонка, не входящая в ABC-классификацию.</p>
 
 <div class="bg-white rounded-lg shadow overflow-hidden">
     <table class="w-full">
@@ -20,6 +20,7 @@
                 <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">ABC A (дни)</th>
                 <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">ABC B (дни)</th>
                 <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">ABC C (дни)</th>
+                <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Новинка (дни)</th>
                 <th class="px-6 py-3"></th>
             </tr>
         </thead>
@@ -40,6 +41,10 @@
                     </td>
                     <td class="px-6 py-4 text-center">
                         <input type="number" name="coverage_period_C" value="{{ item.C }}"
+                            min="1" max="180" class="w-20 border rounded px-2 py-1.5 text-center">
+                    </td>
+                    <td class="px-6 py-4 text-center">
+                        <input type="number" name="coverage_period_New" value="{{ item.New }}"
                             min="1" max="180" class="w-20 border rounded px-2 py-1.5 text-center">
                     </td>
                     <td class="px-6 py-4">

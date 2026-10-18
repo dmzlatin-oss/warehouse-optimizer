@@ -282,7 +282,10 @@ def compare_api(request):
             continue
         if f_article and f_article.lower() not in (s.article or '').lower():
             continue
-        if not bool_match(s.is_new or s.made_to_order, f_new):
+        # Расчётный признак новинки берём из AssortmentStandard (task_items),
+        # а не из SKU: поле SKU.is_new удалено, made_to_order — отдельный признак.
+        _std_is_new = any(it.is_new for t in tasks for it in task_items[t.id].values() if it.sku_id == sku_id)
+        if not bool_match(_std_is_new, f_new):
             continue
         if not bool_match(s.is_active, f_active):
             continue
@@ -344,7 +347,7 @@ def compare_api(request):
             'colour': s.colour,
             'surface': s.surface_type,
             'segment': s.price_segment,
-            'is_new': s.is_new or s.made_to_order,
+            'is_new': any(it.is_new for t in tasks for it in task_items[t.id].values() if it.sku_id == s.id),
             'flagship': s.flagship_collection,
             'active_article': s.is_active,
             'values': {},

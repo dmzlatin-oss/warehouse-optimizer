@@ -407,9 +407,10 @@ def dashboard_api(request):
     # end inside the block, where each month is a separate cutoff.
     stock_range = (StockLevel.objects.filter(date__lte=end)
                    .filter(warehouse__division__in=divisions)
-                   .filter(sku__product_group__name__in=groups))
+                   .filter(sku__product_group__name__in=groups)
+                   .filter(product_q if product_q is not None else Q(pk__gte=1)))
     group_months = _group_month_block(sales, stock_range, cards, tasks_by_div, groups,
-                                      days, end, snap, only_groups)
+                                      days, end, snap, only_groups, product_q)
 
     # --- deterministic rules ----------------------------------------------
     alerts = _alerts(sales, stock_by_sku, cards, tasks_by_div, stock_by_sku, snap, only_groups)
@@ -522,7 +523,7 @@ def _carried_balance(snap, divisions, groups, product_q=None):
 # Product group breakdown: divisions -> groups -> months
 # --------------------------------------------------------------------------
 def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, snap,
-                       only_groups):
+                       only_groups, product_q=None):
     """Per division, per product group, per month.
 
     Three levels, because that is how the question is actually asked:
@@ -554,8 +555,22 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
         return []
 
     # ---- active assortment: current nomenclature state, one figure ---------
-    active_by_group = {g: SKU.objects.filter(product_group__name=g, is_active=True).count()
-                       for g in groups}
+    # The collection / year / series cut applies here too: without it the
+    # group's active count stayed frozen while sales and stock already
+    # reflected the reader's selection.
+    active_by_group = {}
+    for g in groups:
+        qs = SKU.objects.filter(product_group__name=g, is_active=True)
+        if product_q is not None:
+            # product_q is built with sku__ prefixes (for StockLevel etc.) —
+            # SKU itself has no such relation, so strip the prefix.
+            for clause in (product_q.children if product_q is not None else []):
+                name = str(next(iter(clause)))
+                value = list(clause)[1]
+                if name.startswith('sku__'):
+                    name = name[len('sku__'):]
+                qs = qs.filter(**{name: value})
+        active_by_group[g] = qs.count()
 
     # ---- ABC split of the matrix, per group ---------------------------------
     # Only meaningful on the group row: the matrix is the outcome of one
@@ -581,6 +596,52 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
             if key in b:
                 b[key] += r['n']
 
+    # ---- active SKUs on stock / in matrix, per group ----------------------
+    # "On stock" = active SKU with balance > 0 at period end (carry-forward).
+    # "In matrix" = active SKU with selected=True (after manual corrections).
+    # Both respect product_q so the filter applies here too.
+    active_stock_by_group = {}
+    active_matrix_by_group = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        for g in groups:
+            # Active SKUs in this group, applying product_q
+            qs = SKU.objects.filter(product_group__name=g, is_active=True)
+            if product_q is not None:
+                for clause in product_q.children:
+                    name = str(next(iter(clause)))
+                    value = list(clause)[1]
+                    if name.startswith('sku__'):
+                        name = name[len('sku__'):]
+                    qs = qs.filter(**{name: value})
+            active_skus = set(qs.values_list('id', flat=True))
+
+            # On stock: active SKUs with balance > 0 at period end
+            on_stock = 0
+            if active_skus:
+                stock_qs = (stock.filter(warehouse__division=div, sku_id__in=active_skus)
+                            .filter(sku__product_group__name__in=groups))
+                if product_q is not None:
+                    stock_qs = stock_qs.filter(product_q)
+                # Carry-forward: last row per SKU at or before period end
+                latest = {}
+                for sid, date, qty in stock_qs.values_list('sku_id', 'date', 'stock_quantity'):
+                    if sid not in latest or date > latest[sid][0]:
+                        latest[sid] = (date, qty)
+                on_stock = sum(1 for (_d, q) in latest.values() if q > 0)
+
+            # In matrix: active SKUs with selected=True
+            in_matrix = 0
+            if task and active_skus:
+                matrix_qs = AssortmentResultItem.objects.filter(
+                    task=task, selected=True, sku_id__in=active_skus)
+                if product_q is not None:
+                    matrix_qs = matrix_qs.filter(product_q)
+                in_matrix = matrix_qs.count()
+
+            active_stock_by_group.setdefault(g, {})[div] = on_stock
+            active_matrix_by_group.setdefault(g, {})[div] = in_matrix
+
     # ---- standards per group ----------------------------------------------
     # Safety stock, reorder point, maximum stock and the new-product count for the
     # group. Group level only: these come from one optimisation run, and there is
@@ -594,6 +655,11 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
         qs = AssortmentStandard.objects.filter(task=task)
         if only_groups is not None:
             qs = qs.filter(sku__product_group__name__in=only_groups)
+        # The same collection / year / series cut applies to standards too: without
+        # it the group's norms stayed frozen while every other figure above (sales,
+        # stock) already reflected the reader's selection.
+        if product_q is not None:
+            qs = qs.filter(product_q)
         for r in (qs.values('sku__product_group__name', 'sku__unit_of_measure')
                   .annotate(ss=Sum('safety_stock'), rop=Sum('reorder_point'),
                             mx=Sum('max_stock'), new=Count('id', filter=Q(is_new=True)),
@@ -608,6 +674,24 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
                 cell[key][u] = cell[key].get(u, 0.0) + (_f(r[col]) or 0.0)
             cell['new'] += r['new']
             cell['n'] += r['n']
+
+    # ---- stock held by new products, per group and unit -------------------
+    # The group row carries the new-product count; here is the balance those
+    # positions hold, so the reader can see whether the new arrivals are a
+    # rounding error on the shelf or a real investment. The new flags live on
+    # AssortmentStandard, so collect the new SKU ids per task and then measure
+    # the carried balance at each month end for those SKUs only.
+    new_sku_ids = {}
+    for div in divs:
+        task = tasks_by_div.get(div)
+        if not task or not _task_info(task)['standards_ready']:
+            continue
+        qs = AssortmentStandard.objects.filter(task=task, is_new=True)
+        if product_q is not None:
+            qs = qs.filter(product_q)
+        ids = set(qs.values_list('sku_id', flat=True))
+        if ids:
+            new_sku_ids[div] = ids
 
     # ---- monthly sales -----------------------------------------------------
     monthly_sales = {}
@@ -645,6 +729,45 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
         for m in months_all:
             y, mo = int(m[:4]), int(m[5:7])
             month_ends.append((m, datetime.date(y, mo, _cal.monthrange(y, mo)[1])))
+
+    # ---- stock held by new products, per group, per month -----------------
+    # Group row: period-end balance (last month). Month rows: that month's
+    # balance + SKU count. Uses the same carry-forward as the main stock column:
+    # for each SKU take the last uploaded row on or before the month end.
+    new_stock_by_group = {}
+    for div in divs:
+        if div not in new_sku_ids:
+            continue
+        qs = (stock.filter(warehouse__division=div,
+                           sku_id__in=new_sku_ids[div])
+              .filter(sku__product_group__name__in=groups))
+        if product_q is not None:
+            qs = qs.filter(product_q)
+        # Collect rows per (group, unit, sku) for carry-forward
+        sku_rows = {}
+        for r in qs.values('sku__product_group__name', 'sku__unit_of_measure',
+                           'sku_id', 'date', 'stock_quantity'):
+            g = r['sku__product_group__name']
+            if not g:
+                continue
+            key = (g, r['sku__unit_of_measure'] or '(без ед.)', r['sku_id'])
+            sku_rows.setdefault(key, []).append((r['date'], r['stock_quantity']))
+        for m_key, eom in month_ends:
+            for (g, u, _sid), rows in sku_rows.items():
+                hit = None
+                for d, q in sorted(rows):
+                    if d <= eom:
+                        hit = (d, q)
+                    else:
+                        break
+                if hit is None:
+                    continue
+                cell = new_stock_by_group.setdefault(g, {}).setdefault(div, {})
+                cell.setdefault(u, {})
+                if m_key not in cell[u]:
+                    cell[u][m_key] = {'qty': 0.0, 'n': 0}
+                cell[u][m_key]['qty'] += _f(hit[1]) or 0.0
+                cell[u][m_key]['n'] += 1
 
     # Keep every row, then answer "balance at date D" by taking the newest row
     # with date <= D per SKU.
@@ -765,8 +888,14 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
                                .exclude(sku__unit_of_measure='')
                                .values_list('sku__unit_of_measure', flat=True).distinct())),
                 ('active_skus', active_by_group.get(g)),
+                ('active_stock', active_stock_by_group.get(g, {}).get(div, 0)),
+                ('active_matrix', active_matrix_by_group.get(g, {}).get(div, 0)),
                 ('matrix_abc', matrix_abc.get(g, {}).get(div)),
                 ('safety_stock', std_by_group.get(g, {}).get(div)),
+                ('new_stock', new_stock_by_group.get(g, {}).get(div, {})),
+                ('last_month', months_all[0] if months_all else None),
+                ('new_count', std_by_group.get(g, {}).get(div, {}).get('new', 0)),
+                ('sku_count', std_by_group.get(g, {}).get(div, {}).get('n', 0)),
                 ('sales_qty_total', tot_qty),
                 ('sales_revenue_total', tot_rev),
                 ('sales_profit_total', tot_prof),
@@ -1542,6 +1671,11 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
                  std.values('sku_id', 'safety_stock', 'reorder_point', 'max_stock',
                             'forecast_model', 'abc_div', 'is_new', 'mape')}
 
+    # Core significance lives on AssortmentResultItem, not AssortmentStandard
+    sig_map = {r['sku_id']: r['core_significance']
+               for r in AssortmentResultItem.objects.filter(task=task)
+               .values('sku_id', 'core_significance')}
+
     # stock balance carried to the snapshot
     stock = {}
     sqs = _carried_sku_rows(division, groups, snap, product_q)
@@ -1607,6 +1741,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
             ('model', r['forecast_model'] if r else None),
             ('abc', (r['abc_div'] or '—') if r else '—'),
             ('is_new', bool(r['is_new']) if r else False),
+            ('core_significance', sig_map.get(sku_id)),
             ('mape', _f(r['mape']) if r else None),
             ('uom', uom),
         ]))
@@ -1634,14 +1769,17 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
 
     # names in one query
     ids = [r['sku_id'] for r in rows]
-    info = {s.pk: (s.exchange_code, s.name, s.product_group_id) for s in SKU.objects.filter(pk__in=ids)}
+    info = {s.pk: (s.exchange_code, s.name, s.product_group_id, s.series, s.collection)
+            for s in SKU.objects.filter(pk__in=ids)}
     from apps.nomenclature.models import ProductGroup
     pgs = {p.pk: p.name for p in ProductGroup.objects.all()}
     for r in rows:
-        code_, name, pgid = info.get(r['sku_id'], (None, None, None))
+        code_, name, pgid, series_, coll_ = info.get(r['sku_id'], (None, None, None, None, None))
         r['exchange_code'] = code_
         r['name'] = name
         r['group'] = pgs.get(pgid)
+        r['series'] = series_
+        r['collection'] = coll_
     rows.sort(key=lambda r: -(r['sales_revenue'] or 0))
     return rows
 
@@ -1895,7 +2033,7 @@ def division_api(request):
 
     def _sort_value(r):
         v = r.get(sort_key)
-        if sort_key in ('exchange_code', 'name', 'group', 'abc'):
+        if sort_key in ('exchange_code', 'name', 'group', 'abc', 'series', 'collection'):
             return (str(v) if v is not None else '')
         if v is None:
             return None

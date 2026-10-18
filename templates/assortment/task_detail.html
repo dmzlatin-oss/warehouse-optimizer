@@ -36,6 +36,10 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
         <span class="text-gray-300">|</span>
         <span class="whitespace-nowrap">Каналы: <b class="text-gray-800">{{ task.params.channels|join:", " }}</b></span>
         {% endif %}
+        {% if task.params.include_new == False %}
+        <span class="text-gray-300">|</span>
+        <span class="whitespace-nowrap">Новинки: <b class="text-red-600">не учитываются</b></span>
+        {% endif %}
         {% if task.result.date_from %}
         <span class="text-gray-300">|</span>
         <span class="whitespace-nowrap">Период: <b class="text-gray-800">{{ task.result.date_from }} — {{ task.result.date_to }}</b></span>

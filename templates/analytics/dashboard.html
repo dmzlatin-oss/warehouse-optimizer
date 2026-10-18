@@ -656,7 +656,7 @@ function renderGroupMatrix(d){
     { label: 'Активный ассортимент', cls: 'text-right' },
     { label: 'Матрица: A / B / C', cls: 'text-right' },
     { label: 'Запас',              cls: 'text-right' },
-    { label: 'Новинок (объём)',   cls: 'text-right' },
+    { label: 'Новинки',           cls: 'text-right' },
     { label: 'Нормативы: СЗ / ТЗ / Макс', cls: 'text-right' },
     { label: 'Покрытие',           cls: 'text-right' },
   ];
@@ -683,21 +683,44 @@ function renderGroupMatrix(d){
       + `<span class="whitespace-nowrap block text-gray-500">ТЗ ${fig(s.rop)}</span>`
       + `<span class="whitespace-nowrap block text-gray-500">Макс ${fig(s.mx)}</span>`;
   };
-  // New products: how many SKUs, and how much they hold on the shelf. The volume
-  // is in parentheses with its own unit, because a group's new arrivals are
-  // counted in pieces but measured in m2, rolls or whatever the group uses.
+  // New products: two separate lines — the SKU count and the natural-unit
+  // balance they hold. The unit tag on each line tells which is which, so the
+  // reader never mistakes pieces for m2.
   const newCell = s => {
-    if (!s || !s.n) return '<span class="text-gray-300">—</span>';
-    const vol = Object.entries(s.new_stock || {})
-      .filter(([, q]) => q)
-      .sort((a, b) => b[1] - a[1])
-      .map(([u, q]) => `${fmtInt(q)} ${esc(u)}`);
-    const line = vol.length
-      ? `<span class="block text-[10px] text-gray-500">(${esc(vol.join(', '))})</span>`
-      : '<span class="block text-[10px] text-gray-300">(объём 0)</span>';
-    return `<span class="font-medium">${fmtInt(s.new)}</span>`
-      + `<span class="block text-[10px] text-gray-400">из ${fmtInt(s.n)} SKU</span>`
-      + line;
+    const newCount = s.new_count || 0;
+    const skuTotal = s.sku_count || 0;
+    if (!newCount) return '<span class="text-gray-300">—</span>';
+    // new_stock: {unit: {month: {qty, n}}} — group row shows period-end balance
+    const vol = [];
+    for (const [u, months] of Object.entries(s.new_stock || {})) {
+      const m = months[s.last_month];
+      if (m && m.qty) vol.push([u, m.qty]);
+    }
+    vol.sort((a, b) => b[1] - a[1]);
+    const volLine = vol.length
+      ? `<span class="block text-[10px] text-gray-500">${vol.map(([u, q]) => `${fmtInt(q)} <span class="text-gray-400">${esc(u)}</span>`).join(' · ')}</span>`
+      : '<span class="block text-[10px] text-gray-300">нет запаса</span>';
+    return `<span class="font-medium">${fmtInt(newCount)} <span class="text-gray-400 text-[10px]">SKU</span></span>`
+      + `<span class="block text-[10px] text-gray-400">из ${fmtInt(skuTotal)} SKU</span>`
+      + volLine;
+  };
+  // New products for one month: natural-unit balance + SKU count for that month.
+  const monthNewCell = (newStock, monthKey) => {
+    if (!newStock) return '<span class="text-gray-300">—</span>';
+    const vols = [];
+    let totalN = 0;
+    for (const [u, months] of Object.entries(newStock)) {
+      const cell = months[monthKey];
+      if (cell && cell.qty) vols.push([u, cell.qty]);
+      if (cell) totalN += cell.n || 0;
+    }
+    if (!vols.length && !totalN) return '<span class="text-gray-300">—</span>';
+    vols.sort((a, b) => b[1] - a[1]);
+    const volLine = vols.length
+      ? vols.map(([u, q]) => `${fmtInt(q)} <span class="text-gray-400">${esc(u)}</span>`).join(' · ')
+      : '';
+    return `<span class="font-medium">${fmtInt(totalN)} <span class="text-gray-400 text-[10px]">SKU</span></span>`
+      + (volLine ? `<span class="block text-[10px] text-gray-500">${volLine}</span>` : '');
   };
   // A / B / C counts of the SKUs that are in the matrix, for the group as a whole
   const abcCell = v => {
@@ -713,6 +736,17 @@ function renderGroupMatrix(d){
   const td = (v, cls='') => `<td class="px-2.5 py-1.5 ${cls}">${v}</td>`;
   const D = v => (v === null || v === undefined) ? '<span class="text-gray-300">—</span>' : fmtInt(v);
   const M = v => (v === null || v === undefined) ? '<span class="text-gray-300">—</span>' : fmtMoney(v);
+  // Active assortment: three separate lines — total SKU, SKU with stock at
+  // period end, SKU in the matrix after corrections.
+  const activeCell = v => {
+    if (!v) return '<span class="text-gray-300">—</span>';
+    const total = v.active_skus || 0;
+    const onStock = v.active_stock || 0;
+    const inMatrix = v.active_matrix || 0;
+    return `<span class="font-medium">${fmtInt(total)} SKU</span>`
+      + `<span class="block text-[10px] text-gray-400">на складе: ${fmtInt(onStock)} SKU</span>`
+      + `<span class="block text-[10px] text-gray-400">в матрице: ${fmtInt(inMatrix)} SKU</span>`;
+  };
   const covCell = v => {
     if (v === null || v === undefined) return '<span class="text-gray-300">—</span>';
     const cls = v > 90 ? ' text-red-600 font-semibold' : v < 30 ? ' text-amber-600' : '';
@@ -762,10 +796,10 @@ function renderGroupMatrix(d){
         ${td(numU(g.sales_qty_total, g), 'text-right font-medium')}
         ${td(M(g.sales_revenue_total), 'text-right font-medium')}
         ${td(M(g.sales_profit_total), 'text-right')}
-        ${td(D(g.active_skus), 'text-right')}
+        ${td(activeCell(g), 'text-right')}
         ${td(abcCell(g.matrix_abc), 'text-right')}
         ${td(stockCell(g.stock_end, g.stock_end_date, unitTag(g)), 'text-right')}
-        ${td(newCell(g.safety_stock), 'text-right')}
+        ${td(newCell(g), 'text-right')}
         ${td(stdCell(g.safety_stock), 'text-right')}
         ${td(covCell(g.coverage_days), 'text-right')}
       </tr>`;
@@ -787,9 +821,9 @@ function renderGroupMatrix(d){
           ${td(M(m.sales_revenue), 'text-right')}
           ${td(M(m.sales_profit), 'text-right')}
           ${td('<span class="text-gray-300">—</span>', 'text-right')}
-          ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
+          ${td('<span class="text-gray-300">—</span>', 'text-right')}
           ${td(stockCell(m.stock_qty, m.stock_date, unitTag(g)) + partial, 'text-right')}
-          ${td('<span class="text-gray-300" title="нет помесячной истории">—</span>', 'text-right')}
+          ${td(monthNewCell(g.new_stock, m.month), 'text-right')}
           ${td('<span class="text-gray-300" title="нормативы считаются один раз на период">—</span>', 'text-right')}
           ${td(covCell(m.coverage_days), 'text-right')}
         </tr>`;
@@ -1144,12 +1178,12 @@ const SKU_COLS = [
   { key:'exchange_code', label:'Код', type:'t' },
   { key:'name',          label:'Наименование', type:'t' },
   { key:'group',         label:'Группа', type:'t' },
+  { key:'series',        label:'Серия', type:'t' },
+  { key:'collection',    label:'Коллекция', type:'t' },
   { key:'abc',           label:'ABC', type:'t' },
+  { key:'core_significance', label:'Значимость', type:'n' },
   { key:'in_matrix',     label:'Матрица', type:'b' },
   { key:'matrix_edit',   label:'Правка', type:'b' },
-  // Every SKU in the calculation is active by definition, so this column only
-  // ever says yes. It is kept because it was asked for, and it is the column to
-  // drop if it turns out to be noise.
   { key:'is_active',     label:'Активный', type:'b' },
   { key:'is_new',        label:'Новинка', type:'b' },
   { key:'sales_qty',     label:'Продажи', type:'n' },
@@ -1379,6 +1413,9 @@ function renderSkuTable(d){
         ? ` <span class="text-amber-700">(загружено первых ${fmtInt(d.sku_shown)} — уточните отбор,`
           + ` чтобы увидеть остальные; всего позиций ${fmtInt(d.sku_total)})</span>` : '')
     + `<br><b>Остаток</b> — на конец периода, снимок ${esc(fmtDate(d.stock_date))}`
+    + `<br><b>Значимость</b> — наименьший порог покрытия, при котором артикул входит в матрицу. `
+    + `Чем ниже, тем важнее: ≤50% — ядро (тёмно-зелёный), 51–70% — значимый (зелёный), `
+    + `71–85% — заметный (жёлтый), 86–95% — слабый (красный). Прочерк — расчёт не присвоил порог.`
     + `<br><b>Продажи и выручка</b> — итог за период ${esc(d.window.start)} — ${esc(d.window.end)}`
     + `<br><b>Оборачиваемость</b> = остаток на конец периода ÷ средние месячные продажи за период. Читается как месяцы покрытия: 0,5 — половина месяца, 3 — три месяца.`
     + ` Большое значение означает медленное движение: 3 — позиция лежит три месяца.`;
@@ -1401,6 +1438,11 @@ function renderSkuTable(d){
       v = r.is_new ? '<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px]">новый</span>'
                    : '<span class="text-gray-300">—</span>';
     else if (c.key === 'mape')        v = r.mape == null ? '—' : fmtPct(r.mape/100, 0);
+    else if (c.key === 'core_significance') {
+      const sig = r.core_significance;
+      v = sig == null ? '<span class="text-gray-300">—</span>'
+        : `<span class="${sig <= 50 ? 'text-green-700 font-semibold' : sig <= 70 ? 'text-green-600' : sig <= 85 ? 'text-amber-700' : 'text-red-600'}">${sig}%</span>`;
+    }
     else if (c.key === 'sales_revenue') v = fmtMoney(r.sales_revenue);
     else if (c.key === 'name')        v = esc(r.name || '—');
     else if (c.key === 'sales_qty' || c.key === 'stock') v = fmtInt(r[c.key]);
