@@ -9,6 +9,12 @@
 .sku-row-selected { background-color: #dbeafe !important; outline: 2px solid #3b82f6; }
 .th-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; user-select: none; }
 .th-resize:hover { background: rgba(59,130,246,0.4); }
+/* Compact fixed row height: 22px (~20% below the previous 28px standard).
+   Table cells ignore max-height, so the vertical padding and the comment
+   input must be clamped too — otherwise the tallest cell re-inflates the row. */
+table td, table th { height: 22px; min-height: 22px; max-height: 22px; overflow: hidden; }
+table td, table th { padding-top: 0 !important; padding-bottom: 0 !important; }
+table td input.comment-input { height: 18px; padding-top: 0; padding-bottom: 0; }
 th.col-draggable { cursor: grab; }
 th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
 th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
@@ -101,7 +107,7 @@ th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
 <!-- Table -->
 <div id="main-panel" class="flex-1 min-h-0 overflow-hidden">
     <div id="table-container" class="h-full overflow-y-auto">
-        <table class="w-full text-xs h-full">
+        <table class="w-full text-xs">
             <thead class="bg-gray-100 sticky top-0 z-10">
                 <tr id="header-row"></tr>
             </thead>
@@ -323,7 +329,6 @@ const ALL_COLUMNS = [
     { key: 'allowed_shipment_in_boxes', label: 'Короб. отгр.', sort: 'allowed_shipment_in_boxes', default: false },
     { key: 'standard_package_size', label: 'Размер паллеты', sort: 'standard_package_size', default: false },
     { key: 'box_package_size', label: 'Размер коробки', sort: 'box_package_size', default: false },
-    { key: 'collection', label: 'Коллекция', sort: 'collection', default: false },
     { key: 'collection_year', label: 'Год коллекции', sort: 'collection_year', default: false },
     { key: 'discontinued', label: 'Снят с пр-ва', sort: 'discontinued', default: false, bool: true },
     { key: 'made_to_order', label: 'Под заказ', sort: 'made_to_order', default: false, bool: true },
@@ -334,7 +339,7 @@ const ALL_COLUMNS = [
 const ALL_FILTERS = [
     { key: 'f_bl', label: 'Направление', type: 'select', options: [] },
     { key: 'f_pg', label: 'Группа', type: 'select', options: [] },
-    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C'] },
+    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C','New'] },
     { key: 'f_new', label: 'Новинка', type: 'select', options: ['Да','Нет'] },
     { key: 'f_active', label: 'Акт. ассортимент', type: 'select', options: ['Да','Нет'] },
     { key: 'f_segment', label: 'Сегмент', type: 'select', options: [] },
@@ -549,6 +554,7 @@ function buildParams() {
 function abcColor(abc) {
     if (abc === 'A') return 'text-green-700 bg-green-50 font-bold';
     if (abc === 'B') return 'text-yellow-600 bg-yellow-50 font-bold';
+    if (abc === 'New') return 'text-blue-700 bg-blue-50 font-bold';
     return 'text-red-600 bg-red-50 font-bold';
 }
 

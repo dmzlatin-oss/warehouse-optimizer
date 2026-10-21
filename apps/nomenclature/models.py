@@ -79,6 +79,13 @@ class SKU(TimestampedModel):
     flagship_collection = models.BooleanField(default=False, verbose_name='Флагманская коллекция')
     discontinued = models.BooleanField(default=False, verbose_name='Снят с производства')
     made_to_order = models.BooleanField(default=False, verbose_name='Под заказ')
+    # Date the article started selling (from the ENS export). Used to classify a
+    # SKU as a new product at the COMPANY level: fewer than 12 months between
+    # this date and the period end means the SKU is a novelty. Empty value on an
+    # active SKU means it is treated as a regular SKU.
+    start_of_sales_date = models.DateField(
+        null=True, blank=True, verbose_name='Дата начала продаж'
+    )
 
     class Meta:
         verbose_name = 'SKU'

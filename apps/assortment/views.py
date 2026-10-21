@@ -1239,6 +1239,10 @@ EXPORT_COLUMNS = [
     # Significance & local demand (added after initial export)
     ('core_significance', 'Значимость', 'Порог входа в матрицу (%)'),
     ('local_demand_index', 'Локальный спрос', 'Отношение продаж подразделения к группе компаний'),
+    ('sku__collection', 'Коллекция', 'Коллекция товара'),
+    ('ss_method', 'Метод СЗ', 'Метод расчёта страхового запаса'),
+    ('period_sales_qty', 'Объём продаж (нат.)', 'Объём продаж за период в натуральных единицах'),
+    ('period_revenue', 'Выручка', 'Выручка за период'),
     # User corrections
     ('comment', 'Комментарий', 'Пользовательский комментарий'),
     ('user_safety_stock', 'SS (ручн.)', 'Страховой запас, скорректированный вручную'),
@@ -1248,10 +1252,11 @@ EXPORT_COLUMNS = [
 
 # Default columns to export
 DEFAULT_EXPORT_COLUMNS = [
-    'sku__exchange_code', 'sku__article', 'sku__name', 'sku__unit_of_measure',
-    'sku__business_line__name', 'sku__product_group__name', 'sku__series',
-    'sku__size', 'sku__colour', 'sku__surface_type', 'sku__price_segment',
-    'selected', 'abc_div', 'demand_type', 'adi', 'cv2',
+    'sku__exchange_code', 'sku__article', 'sku__name', 'sku__is_active', 'division',
+    'sku__unit_of_measure', 'sku__business_line__name', 'sku__product_group__name',
+    'sku__series', 'sku__collection', 'sku__size', 'sku__colour', 'sku__surface_type',
+    'sku__price_segment', 'is_new', 'sku__flagship', 'abc_comp', 'orders', 'clients',
+    'comment', 'selected', 'auto_selected', 'abc_div', 'demand_type', 'adi', 'cv2',
     'forecast_model', 'mape', 'forecast_m1', 'forecast_m2', 'forecast_m3',
     'safety_stock', 'reorder_point', 'max_stock',
     'core_significance', 'local_demand_index',
@@ -1270,6 +1275,7 @@ def _export_cell_style(col_key, value):
     GREEN_MID = PatternFill(start_color='86EFAC', end_color='86EFAC', fill_type='solid')  # bg-green-400
     AMBER_BG = PatternFill(start_color='FDE047', end_color='FDE047', fill_type='solid')  # bg-amber-300
     RED_BG = PatternFill(start_color='F87171', end_color='F87171', fill_type='solid')     # bg-red-400
+    BLUE_BG = PatternFill(start_color='3B82F6', end_color='3B82F6', fill_type='solid')    # bg-blue-500
     DARK_RED_BG = PatternFill(start_color='991B1B', end_color='991B1B', fill_type='solid')  # bg-red-800
     GRAY_BG = PatternFill(start_color='F3F4F6', end_color='F3F4F6', fill_type='solid')   # bg-gray-100
     WHITE_FONT = Font(color='FFFFFF')
@@ -1282,6 +1288,7 @@ def _export_cell_style(col_key, value):
         if value == 'A': return (GREEN_BG, WHITE_FONT)
         if value == 'B': return (AMBER_BG, BLACK_FONT)
         if value == 'C': return (RED_BG, WHITE_FONT)
+        if value == 'New': return (BLUE_BG, WHITE_FONT)
 
     if col_key in ('selected', 'auto_selected'):
         if value: return (GREEN_BG, WHITE_FONT)
@@ -1369,40 +1376,77 @@ def task_export_download(request, pk):
         cell.fill = header_fill
         cell.alignment = header_align
 
-    # Get data
-    items = AssortmentStandard.objects.filter(task=task).select_related(
-        'sku', 'sku__business_line', 'sku__product_group', 'result_item'
+    # Get data: all rows from AssortmentResultItem (the full document),
+    # norms looked up from AssortmentStandard via result_item link
+    from .models import AssortmentResultItem
+    result_items = AssortmentResultItem.objects.filter(task=task).select_related(
+        'sku', 'sku__business_line', 'sku__product_group'
     ).order_by('sku__exchange_code')
 
+    # Map AssortmentStandard by sku_id for norms lookup
+    std_map = {r['sku_id']: r for r in
+               AssortmentStandard.objects.filter(task=task)
+               .values('sku_id', 'safety_stock', 'reorder_point', 'max_stock',
+                       'forecast_model', 'mape', 'forecast_m1', 'forecast_m2',
+                       'forecast_m3', 'avg_daily_sales', 'avg_daily_forecast',
+                       'lead_time_days', 'coverage_period_days',
+                       'allowed_shipment_in_boxes', 'standard_package_size',
+                       'box_package_size', 'is_new', 'user_safety_stock',
+                       'user_reorder_point', 'user_max_stock',
+                       'demand_type', 'adi', 'cv2', 'comment',
+                       'ss_method', 'period_sales_qty', 'period_revenue')}
+
     # Write data rows
-    for row_idx, item in enumerate(items, 2):
+    for row_idx, ri in enumerate(result_items, 2):
+        sku = ri.sku
+        std = std_map.get(ri.sku_id, {})
         for col_idx, col_key in enumerate(selected_columns, 1):
             # Handle nested fields (sku__field)
             if col_key.startswith('sku__'):
                 parts = col_key.split('__')
-                obj = item
+                obj = ri
                 for part in parts:
                     obj = getattr(obj, part, None)
                     if obj is None:
                         break
                 value = str(obj) if obj is not None else ''
-            elif col_key in ('core_significance', 'local_demand_index', 'abc_comp', 'selected', 'auto_selected'):
-                # Поля лежат на AssortmentResultItem, а не на AssortmentStandard.
-                ri = item.result_item
-                value = getattr(ri, col_key, None) if ri else None
+            elif col_key in ('core_significance', 'local_demand_index', 'selected', 'auto_selected'):
+                value = getattr(ri, col_key, None)
                 if value is None:
                     value = ''
-            elif col_key in ('orders', 'clients'):
-                # JSON-поля из task.result
+            elif col_key in ('abc_div', 'abc_comp'):
+                # abc_div / abc_comp live in task.result (the optimization
+                # output), not on AssortmentResultItem — reading them with
+                # getattr would silently yield ''.
                 r = task.result or {}
-                if col_key == 'orders':
-                    d = r.get('order_counts', {})
-                else:
-                    d = r.get('client_counts', {})
-                sku_id = str(item.sku.id)
-                value = d.get(sku_id, 0)
+                d = r.get(col_key, {})
+                value = d.get(str(ri.sku_id), '')
+            elif col_key == 'orders':
+                r = task.result or {}
+                d = r.get('order_counts', {})
+                value = d.get(str(ri.sku_id), 0)
+            elif col_key == 'clients':
+                r = task.result or {}
+                d = r.get('client_counts', {})
+                value = d.get(str(ri.sku_id), 0)
+            elif col_key == 'is_new':
+                value = std.get('is_new', False)
+            elif col_key in ('safety_stock', 'reorder_point', 'max_stock',
+                            'forecast_model', 'mape', 'forecast_m1', 'forecast_m2',
+                            'forecast_m3', 'avg_daily_sales', 'avg_daily_forecast',
+                            'lead_time_days', 'coverage_period_days',
+                            'allowed_shipment_in_boxes', 'standard_package_size',
+                            'box_package_size', 'user_safety_stock',
+                            'user_reorder_point', 'user_max_stock',
+                            'demand_type', 'adi', 'cv2', 'comment',
+                            'ss_method', 'period_sales_qty', 'period_revenue'):
+                value = std.get(col_key, '')
+                if value is None:
+                    value = ''
+            elif col_key == 'division':
+                value = task.division
             else:
-                value = getattr(item, col_key, '')
+                value = getattr(ri, col_key, '')
                 if value is None:
                     value = ''
 
@@ -1415,7 +1459,7 @@ def task_export_download(request, pk):
                 cell.font = font
     for col_idx, col_key in enumerate(selected_columns, 1):
         max_length = len(col_map.get(col_key, col_key))
-        for row_idx in range(2, min(52, len(items) + 2)):  # Sample first 50 rows
+        for row_idx in range(2, min(52, len(result_items) + 2)):  # Sample first 50 rows
             cell_value = str(ws.cell(row=row_idx, column=col_idx).value or '')
             max_length = max(max_length, len(cell_value))
         ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = min(max_length + 2, 40)

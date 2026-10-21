@@ -40,12 +40,53 @@ def _ensure_readable_xlsx(file_path):
     return dest
 
 
+# The 1C export was reworked: the date column was renamed and the client column
+# now carries the client NAME instead of its code. Both the old and the new
+# names are accepted so an older file still imports.
+DATE_COLUMNS = ('Период, день.Начало дня', 'Заказ клиента / Реализация.Дата')
+CLIENT_COLUMNS = ('Клиент', 'Клиент.Код')
+CHANNEL_COLUMN = 'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта.Группа каналов сбыта'
+ORDER_COLUMN = 'Заказ клиента / Реализация.Номер'
+CODE_COLUMN = 'Номенклатура.Код обмена'
+
+DATE_FORMATS = ('%d.%m.%Y %H:%M:%S', '%d.%m.%Y', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d')
+
+
+def _pick(data, names, default=''):
+    """First non-empty value among `names` (column renamed between exports)."""
+    for name in names:
+        value = data.get(name)
+        if value not in (None, ''):
+            return value
+    return default
+
+
+def _parse_date(value):
+    """Date from an Excel cell (datetime) or a text cell in any known format."""
+    if isinstance(value, datetime):
+        return value.date()
+    if hasattr(value, 'year') and not isinstance(value, str):
+        return value
+    if isinstance(value, str) and value:
+        for fmt in DATE_FORMATS:
+            try:
+                return datetime.strptime(value, fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
 class Command(BaseCommand):
     help = 'Import sales from Excel files'
 
     def add_arguments(self, parser):
         parser.add_argument('file_path', type=str, help='Path to sales Excel file (absolute, relative, or filename inside DATA_DIR)')
         parser.add_argument('--warehouse-id', type=int, help='Warehouse ID')
+        parser.add_argument(
+            '--purge', action='store_true',
+            help='Delete ALL existing sales of the warehouse before importing '
+                 '(not only the date range present in the file). Use for a full reload.'
+        )
 
     def handle(self, *args, **options):
         raw_path = options['file_path']
@@ -64,13 +105,21 @@ class Command(BaseCommand):
         if warehouse_id:
             warehouse = Warehouse.objects.get(id=warehouse_id)
         else:
+            # The warehouse is inferred from the FILE NAME. If the name is not
+            # recognised we must STOP: falling back to Warehouse.objects.first()
+            # silently writes one division's sales into an unrelated warehouse.
             filename = os.path.basename(file_path).lower()
-            if 'balt' in filename:
+            if 'balt' in filename or 'балт' in filename:
                 warehouse = Warehouse.objects.filter(division__icontains='Балт').first()
-            elif 'ekaterinburg' in filename or 'екатеринбург' in filename:
+            elif ('ekat' in filename or 'ekaterinburg' in filename
+                  or 'екатеринбург' in filename):
                 warehouse = Warehouse.objects.filter(division__icontains='Екатеринбург').first()
             else:
-                warehouse = Warehouse.objects.first()
+                self.stderr.write(self.style.ERROR(
+                    f'Cannot determine the warehouse from the file name '
+                    f'{os.path.basename(file_path)!r}. Pass --warehouse-id explicitly.'
+                ))
+                return
         
         if not warehouse:
             self.stderr.write(self.style.ERROR('Warehouse not found'))
@@ -115,18 +164,8 @@ class Command(BaseCommand):
         max_date = None
         for row in all_rows:
             data = dict(zip(headers, row))
-            date_str = data.get('Заказ клиента / Реализация.Дата', '')
-            if isinstance(date_str, datetime):
-                d = date_str.date()
-            elif isinstance(date_str, str) and date_str:
-                try:
-                    d = datetime.strptime(date_str, '%d.%m.%Y %H:%M:%S').date()
-                except:
-                    try:
-                        d = datetime.strptime(date_str, '%d.%m.%Y').date()
-                    except:
-                        continue
-            else:
+            d = _parse_date(_pick(data, DATE_COLUMNS))
+            if d is None:
                 continue
             if min_date is None or d < min_date:
                 min_date = d
@@ -135,12 +174,26 @@ class Command(BaseCommand):
 
         if min_date and max_date:
             self.stdout.write(f'  Date range: {min_date} to {max_date}')
-            deleted, _ = SalesHistory.objects.filter(
-                warehouse=warehouse,
-                date__gte=min_date,
-                date__lte=max_date
-            ).delete()
-            self.stdout.write(f'  Deleted {deleted} existing records for this range')
+            if options.get('purge'):
+                deleted, _ = SalesHistory.objects.filter(warehouse=warehouse).delete()
+                self.stdout.write(
+                    f'  PURGE: deleted ALL {deleted} existing records of {warehouse.name}'
+                )
+            else:
+                deleted, _ = SalesHistory.objects.filter(
+                    warehouse=warehouse,
+                    date__gte=min_date,
+                    date__lte=max_date
+                ).delete()
+                self.stdout.write(f'  Deleted {deleted} existing records for this range')
+        else:
+            # No parsable dates -> the delete step is skipped, and importing now
+            # would APPEND duplicates on top of the existing rows. Abort instead.
+            self.stderr.write(self.style.ERROR(
+                'No parsable dates found — refusing to import (would duplicate data). '
+                f'Checked columns: {DATE_COLUMNS}'
+            ))
+            return
 
         batch = []
         created = 0
@@ -151,11 +204,11 @@ class Command(BaseCommand):
             try:
                 data = dict(zip(headers, row))
                 
-                order_num = data.get('Заказ клиента / Реализация.Номер')
+                order_num = data.get(ORDER_COLUMN)
                 if not order_num:
                     continue
                 
-                exchange_code_raw = data.get('Номенклатура.Код обмена')
+                exchange_code_raw = data.get(CODE_COLUMN)
                 if not exchange_code_raw:
                     continue
                 
@@ -170,19 +223,8 @@ class Command(BaseCommand):
                     errors += 1
                     continue
                 
-                # Parse date
-                date_str = data.get('Заказ клиента / Реализация.Дата', '')
-                if isinstance(date_str, datetime):
-                    date = date_str.date()
-                elif isinstance(date_str, str) and date_str:
-                    try:
-                        date = datetime.strptime(date_str, '%d.%m.%Y %H:%M:%S').date()
-                    except:
-                        try:
-                            date = datetime.strptime(date_str, '%d.%m.%Y').date()
-                        except:
-                            continue
-                else:
+                date = _parse_date(_pick(data, DATE_COLUMNS))
+                if date is None:
                     continue
                 
                 qty = float(data.get('Количество', 0) or 0)
@@ -197,8 +239,9 @@ class Command(BaseCommand):
                     sku_id=sku_id,
                     order_number=str(order_num),
                     date=date,
-                    channel=str(data.get('Заказ клиента / Реализация.Соглашение.АЛП канал сбыта.Группа каналов сбыта', '') or ''),
-                    client_code=str(data.get('Клиент.Код', '') or ''),
+                    channel=str(data.get(CHANNEL_COLUMN, '') or ''),
+                    # The new export carries the client NAME here (was the code).
+                    client_code=str(_pick(data, CLIENT_COLUMNS)),
                     quantity=qty,
                     revenue=rev,
                     gross_profit=profit,

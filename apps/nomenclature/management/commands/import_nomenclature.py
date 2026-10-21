@@ -6,6 +6,7 @@ downstream mappings (sales, stock, assortment) intact because the SKU `id`
 never changes for an existing `exchange_code`.
 """
 import os
+from datetime import datetime
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from openpyxl import load_workbook
@@ -102,6 +103,25 @@ class Command(BaseCommand):
             except (ValueError, TypeError):
                 bps = None
 
+            # start_of_sales_date arrives as a real date from Excel, but a text
+            # cell ("19.10.2025" / "2025-10-19") is also accepted so a manually
+            # edited export does not silently lose the value.
+            sos_raw = data.get('start_of_sales_date')
+            sos = None
+            if sos_raw:
+                if hasattr(sos_raw, 'date'):
+                    sos = sos_raw.date()
+                elif hasattr(sos_raw, 'year') and not isinstance(sos_raw, str):
+                    sos = sos_raw
+                else:
+                    _s = str(sos_raw).strip()
+                    for _fmt in ('%Y-%m-%d', '%d.%m.%Y', '%d/%m/%Y', '%Y-%m-%d %H:%M:%S'):
+                        try:
+                            sos = datetime.strptime(_s, _fmt).date()
+                            break
+                        except ValueError:
+                            continue
+
             fields = dict(
                 article=str(data.get('article', '') or ''),
                 name=str(data.get('article_name', '') or ''),
@@ -125,6 +145,7 @@ class Command(BaseCommand):
                 flagship_collection=parse_bool(data.get('flagship_collection', 'Нет')),
                 discontinued=parse_bool(data.get('discontinued', 'Да')),
                 made_to_order=parse_bool(data.get('made_to_order', 'Нет')),
+                start_of_sales_date=sos,
             )
 
             if code in existing:

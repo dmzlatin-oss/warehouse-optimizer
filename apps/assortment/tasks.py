@@ -320,12 +320,26 @@ def run_assortment_optimization_task(self, task_id):
             sku_pg[sku.id] = pg_name
             active_sku_ids.add(sku.id)
 
-        # Calculate ABC within each product group (active only)
+        # ABC is only computed for ACTIVE assortment. A new product that is also
+        # active gets the dedicated "New" class instead of A/B/C, and its revenue
+        # is excluded from the cumulative shares so it cannot shift the A/B/C
+        # boundaries of the regular articles. A SKU outside the active assortment
+        # gets NO class at all (absent from abc_div).
         abc_div = {}
+        # Every ACTIVE new product gets "New" — including those with no revenue in
+        # this division. ABC is revenue-based, but the novelty mark is not.
+        active_new_div = SKU.objects.filter(
+            id__in=new_products, is_active=True
+        ).values_list('id', flat=True)
+        for sid in active_new_div:
+            abc_div[str(sid)] = 'New'
+
         pg_groups = defaultdict(list)
         for sid, rev in sku_revenue_div.items():
             if sid not in active_sku_ids:
                 continue
+            if sid in new_products:
+                continue  # already marked "New" above
             pg = sku_pg.get(sid, 'Без группы')
             pg_groups[pg].append((sid, float(rev)))
 
@@ -349,13 +363,38 @@ def run_assortment_optimization_task(self, task_id):
         # comp_active: all SKUs with revenue (already filtered to active in SQL)
         comp_active = set(comp_revenue.keys())
 
-        # Group by product_group (active only)
+        # At the COMPANY level a novelty is defined by the sales start date from
+        # the ENS export, NOT by the first stock movement: a SKU is new when
+        # fewer than `new_months` months have passed between start_of_sales_date
+        # and the period end. An empty date means a regular SKU.
+        comp_new_ids = set()
+        if date_to:
+            _sos_cutoff = date_to - relativedelta(months=new_months)
+            comp_new_ids = set(
+                SKU.objects.filter(id__in=comp_revenue.keys(),
+                                   start_of_sales_date__gt=_sos_cutoff)
+                .values_list('id', flat=True)
+            )
+
+        # Group by product_group (active only); new products get "New" and are
+        # excluded from the A/B/C cumulative shares (same rule as the division level).
+        # Product-group names for company-wide SKUs are resolved with their own
+        # query — sku_pg only covers SKUs that sold in THIS division.
+        abc_comp = {}
+        for sid in comp_new_ids:
+            abc_comp[str(sid)] = 'New'
+
+        comp_pg_names = {}
+        for _s in SKU.objects.filter(id__in=set(comp_revenue.keys()) - comp_new_ids).select_related('product_group'):
+            comp_pg_names[_s.id] = str(_s.product_group) if _s.product_group else 'Без группы'
+
         comp_pg_groups = defaultdict(list)
         for sid, rev in comp_revenue.items():
-            pg = sku_pg.get(sid, 'Без группы')
+            if sid in comp_new_ids:
+                continue  # already marked "New" above
+            pg = comp_pg_names.get(sid, 'Без группы')
             comp_pg_groups[pg].append((sid, float(rev)))
 
-        abc_comp = {}
         for pg, items in comp_pg_groups.items():
             total_pg = sum(r for _, r in items) or 1
             cumulative = 0
@@ -409,6 +448,12 @@ def run_assortment_optimization_task(self, task_id):
                 demand_value=sku_revenue_all.get(sku_id, 0),
                 demand_share=0,
                 is_new=sku_id in new_products,
+                # Carry the ABC class here as well. This table is rebuilt from
+                # scratch on every optimization run, so omitting the field resets
+                # it to '' and the norms document loses every class until the
+                # norms are recalculated. abc_div is computed above, before this
+                # block, and covers the active assortment only.
+                abc_div=abc_div.get(str(sku_id), ''),
             ))
         with transaction.atomic():
             AssortmentStandard.objects.filter(task=task).delete()

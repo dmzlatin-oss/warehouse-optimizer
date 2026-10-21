@@ -84,6 +84,9 @@ class Command(BaseCommand):
                 self.stdout.write(f'Importing {basename}...')
                 try:
                     from apps.sales.management.commands.import_sales import _ensure_readable_xlsx
+                    # --warehouse-id is resolved inside import_sales from the file
+                    # name; an unrecognised name now aborts instead of silently
+                    # writing into Warehouse.objects.first().
                     call_command('import_sales', _ensure_readable_xlsx(f))
                     shutil.move(f, processed_path)
                     self.stdout.write(self.style.SUCCESS(f'  {basename}: done'))

@@ -9,6 +9,11 @@
 .sku-row-inactive td { color: #9ca3af; }
 .th-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; user-select: none; }
 .th-resize:hover { background: rgba(59,130,246,0.4); }
+/* Compact fixed row height: 22px (~20% below the previous 28px standard).
+   Table cells ignore max-height, so the vertical padding must be clamped too —
+   otherwise the tallest cell re-inflates the row. */
+table td, table th { height: 22px; min-height: 22px; max-height: 22px; overflow: hidden; }
+table td, table th { padding-top: 0 !important; padding-bottom: 0 !important; }
 th.col-draggable { cursor: grab; }
 th.col-dragging { opacity: 0.5; background: #bfdbfe !important; }
 th.col-drag-over { box-shadow: inset 3px 0 0 #3b82f6; }
@@ -210,7 +215,7 @@ const ALL_FILTERS = [
     { key: 'f_bl', label: 'Направление', type: 'select', options: [] },
     { key: 'f_pg', label: 'Группа', type: 'select', options: [] },
     { key: 'f_uom', label: 'Ед.изм', type: 'select', options: [] },
-    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C'] },
+    { key: 'f_abc', label: 'ABC', type: 'select', options: ['A','B','C','New'] },
     { key: 'f_new', label: 'Новинка', type: 'select', options: ['Да','Нет'] },
     { key: 'f_demand', label: 'Тип спроса', type: 'select', options: ['Smooth','Erratic','Intermittent','Lumpy'] },
     { key: 'f_segment', label: 'Сегмент', type: 'select', options: [] },
@@ -508,6 +513,7 @@ function buildParams() {
 function abcColor(abc) {
     if (abc === 'A') return 'text-green-700 bg-green-50 font-bold';
     if (abc === 'B') return 'text-yellow-600 bg-yellow-50 font-bold';
+    if (abc === 'New') return 'text-blue-700 bg-blue-50 font-bold';
     return 'text-red-600 bg-red-50 font-bold';
 }
 function demandTypeColor(dt) {
@@ -874,7 +880,6 @@ const MODEL_MAPE_COLS = [
     { key: 'user_reorder_point', label: 'ROP (ручн.)', default: false },
     { key: 'user_max_stock', label: 'Макс (ручн.)', default: false },
     { key: 'ss_method', label: 'Метод SS', default: false },
-    { key: 'collection', label: 'Коллекция', default: false },
     { key: 'series', label: 'Серия', default: false },
     { key: 'collection_year', label: 'Год коллекции', default: false },
     { key: 'size', label: 'Размер', default: false },

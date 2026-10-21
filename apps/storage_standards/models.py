@@ -143,7 +143,7 @@ class AssortmentStandard(TimestampedModel):
     demand_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Значение спроса')
     demand_share = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='Доля спроса (%)')
     is_new = models.BooleanField(default=False, verbose_name='Новинка')
-    abc_div = models.CharField(max_length=1, blank=True, verbose_name='ABC подразделение')
+    abc_div = models.CharField(max_length=5, blank=True, verbose_name='ABC подразделение')
     # Demand analysis
     demand_type = models.CharField(max_length=20, blank=True, verbose_name='Тип спроса')
     adi = models.DecimalField(max_digits=10, decimal_places=2, default=0, verbose_name='ADI')

@@ -542,8 +542,15 @@ def _calculate_all_standards(task, recalculate=False):
     # selected ones) so a norms recalculation does not wipe unselected rows
     # or the entire optimization. Keep each row's `selected` flag so manual
     # corrections survive the recalculation.
+    # The SKU universe MUST come from AssortmentResultItem (the optimization
+    # result) — that is the single source of truth for which SKUs belong to
+    # this task. Using AssortmentStandard here would narrow the set to only
+    # SKUs that survived a previous norms recalculation.
     existing_rows = AssortmentStandard.objects.filter(task=task)
-    selected_skus = set(existing_rows.values_list('sku_id', flat=True))
+    if AssortmentResultItem.objects.filter(task=task).exists():
+        selected_skus = set(AssortmentResultItem.objects.filter(task=task).values_list('sku_id', flat=True))
+    else:
+        selected_skus = set(existing_rows.values_list('sku_id', flat=True))
     # Matrix flags (selected/auto_selected) now live on AssortmentResultItem
     # (SSOT), not on AssortmentStandard. They are resolved below from the
     # result items; initialise empty so the SSOT/fallback blocks can fill them.
@@ -577,15 +584,11 @@ def _calculate_all_standards(task, recalculate=False):
     # keeps the displayed list COMPLETE — non-matrix SKUs are NOT excluded.
     # Norms are still computed only for the matrix (see in_matrix / the
     # zeroed-out branch below), so this does not change what gets a forecast.
-    ever_sold_ids = set(
-        SalesHistory.objects.filter(warehouse__division=task.division)
-        .values_list('sku_id', flat=True).distinct()
-    )
-    active_ids = set(
-        SKU.objects.filter(is_active=True, discontinued=False).values_list('id', flat=True)
-    )
-    full_universe = (ever_sold_ids & active_ids) | set(selected_skus)
-    selected_skus = full_universe
+    # Use the full SKU universe from AssortmentResultItem (optimization result).
+    # Do NOT narrow it to "ever sold AND active" — that would drop SKUs that
+    # have stock but no sales, and the SKU list would differ between the
+    # optimization document and the norms document.
+    # selected_skus is already set above from AssortmentResultItem.
 
     params = task.params or {}
     date_from = params.get('date_from')
@@ -599,7 +602,7 @@ def _calculate_all_standards(task, recalculate=False):
     else:
         date_to = None
 
-    new_products = set((task.result or {}).get('new_products', []))
+
     abc_div = (task.result or {}).get('abc_div', {})
 
     from apps.core.models import SystemSetting
@@ -646,8 +649,13 @@ def _calculate_all_standards(task, recalculate=False):
     except Exception:
         units_to_round = set()
 
+    # The SKU universe MUST match the optimization document exactly: take every
+    # SKU present in AssortmentResultItem, without filtering on is_active /
+    # discontinued. The optimization keeps inactive and discontinued articles
+    # (they may have sales or stock), so filtering here would make the norms
+    # document lose rows the user sees in the optimization document.
     all_skus = list(SKU.objects.filter(
-        id__in=selected_skus, is_active=True, discontinued=False
+        id__in=selected_skus
     ).select_related('business_line', 'product_group'))
 
     monthly_sales = defaultdict(lambda: defaultdict(float))
@@ -739,18 +747,7 @@ def _calculate_all_standards(task, recalculate=False):
             working_days.append(str(current))
             current += timedelta(days=1)
 
-    # New products detection (same logic as optimization)
-    stock_new = set()
-    cutoff_date = date_to if date_to else (date_from if date_from else None)
-    if cutoff_date:
-        cutoff = cutoff_date - relativedelta(months=new_product_months)
-        first_dates = StockLevel.objects.filter(
-            warehouse__division=task.division,
-            sku_id__in=selected_skus, stock_quantity__gt=0,
-        ).values('sku_id').annotate(first_date=Min('date'))
-        for fd in first_dates:
-            if fd['first_date'] and fd['first_date'] > cutoff:
-                stock_new.add(fd['sku_id'])
+
 
     # Effective window start per SKU: slide the forecast / demand / safety-stock
     # window for items that first received stock MID-period (so we don't feed
@@ -791,6 +788,13 @@ def _calculate_all_standards(task, recalculate=False):
             seasonal_rows.append((sid, sku_obj.product_group_id, monthly))
     group_seasonal = compute_group_seasonal(seasonal_rows)
 
+    # Preserve is_new from existing rows — new-product flag depends only on
+    # first stock date, not on matrix membership or include_new setting.
+    existing_is_new = {
+        r['sku_id']: r['is_new']
+        for r in AssortmentStandard.objects.filter(task=task)
+        .values('sku_id', 'is_new')
+    }
     AssortmentStandard.objects.filter(task=task).delete()
     batch = []
     # Accumulator for mean MAPE per forecasting model (model -> [sum, count])
@@ -846,8 +850,12 @@ def _calculate_all_standards(task, recalculate=False):
         if not in_matrix.get(sid, False):
             batch.append(AssortmentStandard(
                 task=task, sku=sku,
-                is_new=False,  # SKU outside matrix: norms are zeroed anyway
-                abc_div='',
+                is_new=existing_is_new.get(sid, False),
+                # ABC is an attribute of the active assortment, not of matrix
+                # membership: an active SKU keeps its class (A/B/C/New) even when
+                # it is outside the matrix. Only a SKU with no class in the
+                # optimization result stays blank.
+                abc_div=abc_div.get(str(sid), ''),
                 demand_type='', adi=0, cv2=0,
                 forecast_model='-', mape=0,
                 forecast_m1=0, forecast_m2=0, forecast_m3=0,
@@ -964,13 +972,15 @@ def _calculate_all_standards(task, recalculate=False):
         else:
             avg_daily_sales = 0
 
-        # Coverage period for this SKU's ABC class
-        abc_class = abc_div.get(str(sid), 'A')
+        # Coverage period for this SKU's ABC class. A SKU outside the active
+        # assortment has no class -> use the default coverage (45 days) rather
+        # than silently treating it as class A.
+        _abc_for_coverage = abc_div.get(str(sid))
         coverage_period_days = int(get_division_setting(
-            f'coverage_{task.division}_{abc_class}', 45
-        ))
+            f'coverage_{task.division}_{_abc_for_coverage}', 45
+        )) if _abc_for_coverage else 45
         pkg_size = float(sku.standard_package_size or 0)
-        is_new_sku = (sid in new_products or sid in stock_new)
+        is_new_sku = existing_is_new.get(sid, False)
 
         # New products are now calculated with the SAME norms as every other
         # SKU (no pallet-only fallback). Keep a minimal guard only for SKUs that
@@ -1028,7 +1038,7 @@ def _calculate_all_standards(task, recalculate=False):
         batch.append(AssortmentStandard(
             task=task, sku=sku,
             is_new=is_new_sku,
-            abc_div=abc_class,
+            abc_div=abc_div.get(str(sid), ''),
             demand_type=demand_type, adi=safe_round(adi, 2), cv2=safe_round(cv2, 4),
             forecast_model=best_model, mape=safe_round(mape, 2),
             forecast_m1=safe_round(forecast_values[0], 2),

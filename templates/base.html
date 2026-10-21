@@ -10,17 +10,24 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <style>
-        .sidebar { width: 250px; min-height: 100vh; }
-        .content { margin-left: 250px; }
+        .sidebar { width: 250px; min-height: 100vh; transition: width 0.3s ease; position: relative; }
+        .sidebar.collapsed { width: 0; overflow: hidden; }
+        .content { margin-left: 250px; transition: margin-left 0.3s ease; }
+        .content.expanded { margin-left: 0; }
         .nav-link { transition: all 0.2s; }
         .nav-link:hover { background-color: rgba(255,255,255,0.1); }
         .nav-link.active { background-color: rgba(59, 130, 246, 0.2); border-left: 3px solid #3b82f6; }
+        .toggle-btn { transition: all 0.3s ease; }
+        .sidebar.collapsed .toggle-btn { transform: rotate(180deg); }
     </style>
     {% block extra_css %}{% endblock %}
 </head>
 <body class="bg-gray-100">
     <!-- Sidebar -->
     <aside class="sidebar bg-gray-800 text-white fixed flex flex-col">
+        <button onclick="toggleSidebar()" class="toggle-btn absolute right-2 text-white hover:text-gray-300 focus:outline-none" style="top:50%; transform:translateY(-50%);">
+            <i class="fas fa-chevron-left"></i>
+        </button>
         <div class="p-4">
             <h1 class="text-xl font-bold">
                 <i class="fas fa-warehouse mr-2"></i>
@@ -62,6 +69,9 @@
 
     <!-- Main Content -->
     <main class="content">
+        <button onclick="toggleSidebar()" class="fixed left-0 z-10 bg-white/80 text-gray-500 hover:text-gray-700 focus:outline-none rounded-r-md px-1.5 py-3 shadow-sm" style="display:none; top:50%; transform:translateY(-50%);" id="expand-btn">
+            <i class="fas fa-chevron-right"></i>
+        </button>
         <!-- Top Bar -->
         <header class="bg-white shadow-sm p-4 flex justify-between items-center">
             <div>
@@ -100,5 +110,19 @@
     </main>
 
     {% block extra_js %}{% endblock %}
+    <script>
+        function toggleSidebar() {
+            const sidebar = document.querySelector('.sidebar');
+            const content = document.querySelector('.content');
+            const expandBtn = document.getElementById('expand-btn');
+            sidebar.classList.toggle('collapsed');
+            content.classList.toggle('expanded');
+            if (sidebar.classList.contains('collapsed')) {
+                expandBtn.style.display = 'block';
+            } else {
+                expandBtn.style.display = 'none';
+            }
+        }
+    </script>
 </body>
 </html>

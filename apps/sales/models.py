@@ -16,7 +16,7 @@ class SalesHistory(TimestampedModel):
     order_number = models.CharField(max_length=50, verbose_name='Номер заказа')
     date = models.DateField(verbose_name='Дата')
     channel = models.CharField(max_length=100, blank=True, verbose_name='Канал продаж')
-    client_code = models.CharField(max_length=50, blank=True, verbose_name='Код клиента')
+    client_code = models.CharField(max_length=255, blank=True, verbose_name='Клиент')
     quantity = models.DecimalField(max_digits=12, decimal_places=3, verbose_name='Количество')
     revenue = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Выручка')
     gross_profit = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Валовая прибыль')
