@@ -902,7 +902,7 @@ def _run_bl_sql(cursor, where_sql, params_sql, selected_sql):
                    SUM(s.revenue) as revenue,
                    SUM(s.gross_profit) as profit,
                    SUM(s.quantity) as quantity,
-                   CASE WHEN COUNT(DISTINCT s.sku_id) = SUM(CASE WHEN s.sku_id IN ({selected_sql}) THEN 1 ELSE 0 END)
+                   CASE WHEN COUNT(DISTINCT s.sku_id) = COUNT(DISTINCT CASE WHEN s.sku_id IN ({selected_sql}) THEN s.sku_id END)
                         THEN 1 ELSE 0 END as is_fulfilled
             FROM sales_saleshistory s
             JOIN warehouses_warehouse w ON s.warehouse_id = w.id
@@ -954,7 +954,7 @@ def _run_bl_sql(cursor, where_sql, params_sql, selected_sql, extra_join=""):
                    SUM(s.revenue) as revenue,
                    SUM(s.gross_profit) as profit,
                    SUM(s.quantity) as quantity,
-                   CASE WHEN COUNT(DISTINCT s.sku_id) = SUM(CASE WHEN s.sku_id IN ({selected_sql}) THEN 1 ELSE 0 END)
+                   CASE WHEN COUNT(DISTINCT s.sku_id) = COUNT(DISTINCT CASE WHEN s.sku_id IN ({selected_sql}) THEN s.sku_id END)
                         THEN 1 ELSE 0 END as is_fulfilled
             FROM sales_saleshistory s
             JOIN warehouses_warehouse w ON s.warehouse_id = w.id
