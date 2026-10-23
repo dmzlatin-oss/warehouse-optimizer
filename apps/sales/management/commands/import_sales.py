@@ -45,7 +45,10 @@ def _ensure_readable_xlsx(file_path):
 # names are accepted so an older file still imports.
 DATE_COLUMNS = ('Период, день.Начало дня', 'Заказ клиента / Реализация.Дата')
 CLIENT_COLUMNS = ('Клиент', 'Клиент.Код')
-CHANNEL_COLUMN = 'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта.Группа каналов сбыта'
+CHANNEL_COLUMNS = (
+    'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта',
+    'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта.Группа каналов сбыта',
+)
 ORDER_COLUMN = 'Заказ клиента / Реализация.Номер'
 CODE_COLUMN = 'Номенклатура.Код обмена'
 
@@ -239,7 +242,7 @@ class Command(BaseCommand):
                     sku_id=sku_id,
                     order_number=str(order_num),
                     date=date,
-                    channel=str(data.get(CHANNEL_COLUMN, '') or ''),
+                    channel=str(_pick(data, CHANNEL_COLUMNS)),
                     # The new export carries the client NAME here (was the code).
                     client_code=str(_pick(data, CLIENT_COLUMNS)),
                     quantity=qty,

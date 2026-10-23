@@ -145,7 +145,7 @@
     <div class="bg-white rounded-lg shadow p-6 mb-6">
         <h2 class="text-lg font-semibold mb-2">Каналы сбыта</h2>
         <p class="text-xs text-gray-500 mb-3">Каналы, которые по умолчанию используются при расчёте оптимизации и нормативов</p>
-        <div class="flex flex-wrap gap-3">
+        <div class="flex flex-col gap-2">
             {% for ch in all_channels %}
             <label class="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" name="default_channels" value="{{ ch }}"
