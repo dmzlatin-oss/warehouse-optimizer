@@ -44,6 +44,20 @@
             <div><span class="text-gray-500">Покрытие (целевое)</span><p id="res-target" class="font-bold">-</p></div>
             <div><span class="text-gray-500">Покрытие (факт)</span><p id="res-actual" class="font-bold text-green-700">-</p></div>
         </div>
+        <p class="mt-2 text-xs text-gray-500 flex items-center gap-1">
+            <i class="fas fa-info-circle text-gray-400"></i>
+            <button type="button" class="underline decoration-dotted hover:text-gray-700"
+                    onclick="document.getElementById('sku-help').classList.toggle('hidden')">Что означают значения в колонке SKU?</button>
+        </p>
+        <div id="sku-help" class="hidden mt-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-gray-700">
+            <p class="font-semibold text-gray-800 mb-1">Колонка «SKU» показывает три значения через слэш: <span class="whitespace-nowrap">в матрице / с продажами / активный ассортимент</span></p>
+            <ul class="list-disc pl-5 space-y-1">
+                <li><b>Первое</b> — сколько SKU этой строки вошло в матрицу (отобрано расчётом или вручную).</li>
+                <li><b>Второе</b> — сколько SKU этой строки продавались в периоде документа (только активные, не снятые с производства, в выбранных каналах).</li>
+                <li><b>Третье</b> — сколько SKU этой строки входило в активный ассортимент <b>на момент расчёта документа</b>. Значение сохранено в документе, а не берётся из номенклатурного справочника, поэтому не меняется со временем.</li>
+            </ul>
+            <p class="mt-2">Процент считается как «в матрице» делённое на «с продажами» — доля продававшихся SKU, которые остались в ассортименте. Третье значение нужно, чтобы понимать долю матрицы от всего активного ассортимента.</p>
+        </div>
     </div>
 
     <!-- By Business Line -->
@@ -142,7 +156,7 @@ function loadResults() {
             // Task info
             document.getElementById('res-division').textContent = data.division;
             document.getElementById('res-period').textContent = data.date_from && data.date_to ? `${data.date_from} — ${data.date_to}` : 'Вся история';
-            document.getElementById('res-sku').textContent = `${data.sku_count} / ${data.total_sku_count}`;
+            document.getElementById('res-sku').textContent = `${data.sku_count} / ${data.total_sku_count} / ${data.active_sku_count}`;
             const skuShare = data.total_sku_count > 0 ? (data.sku_count / data.total_sku_count * 100) : 0;
             document.getElementById('res-sku-pct').textContent = skuShare.toFixed(1) + '%';
             document.getElementById('res-target').textContent = target + '%';
@@ -159,7 +173,7 @@ function loadResults() {
                 const cs = bl.coverage_share || {};
                 blTable.innerHTML += `<tr class="hover:bg-gray-50">
                     <td class="px-3 py-1.5 font-medium" style="width:25%">${bl.name}</td>
-                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.sku_count)}/${fmt(bl.total_sku_count)} <span class="${pctColor(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0, target)}">${fmtPct(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.sku_count)}/${fmt(bl.total_sku_count)}/${fmt(bl.active_sku_count)} <span class="${pctColor(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0, target)}">${fmtPct(bl.total_sku_count > 0 ? bl.sku_count / bl.total_sku_count * 100 : 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(bl.revenue)}/${fmtK(bl.total_revenue)} <span class="${pctColor(cs.revenue || 0, target)}">${fmtPct(cs.revenue || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(bl.profit)}/${fmtK(bl.total_profit)} <span class="${pctColor(cs.profit || 0, target)}">${fmtPct(cs.profit || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(bl.quantity)}/${fmt(bl.total_quantity)} <span class="${pctColor(cs.quantity || 0, target)}">${fmtPct(cs.quantity || 0)}</span></td>
@@ -174,7 +188,7 @@ function loadResults() {
                 const cs = pg.coverage_share || {};
                 pgTable.innerHTML += `<tr class="hover:bg-gray-50">
                     <td class="px-3 py-1.5 font-medium" style="width:25%">${pg.name}</td>
-                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.sku_count)}/${fmt(pg.total_sku_count)} <span class="${pctColor(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0, target)}">${fmtPct(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0)}</span></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.sku_count)}/${fmt(pg.total_sku_count)}/${fmt(pg.active_sku_count)} <span class="${pctColor(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0, target)}">${fmtPct(pg.total_sku_count > 0 ? pg.sku_count / pg.total_sku_count * 100 : 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(pg.revenue)}/${fmtK(pg.total_revenue)} <span class="${pctColor(cs.revenue || 0, target)}">${fmtPct(cs.revenue || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(pg.profit)}/${fmtK(pg.total_profit)} <span class="${pctColor(cs.profit || 0, target)}">${fmtPct(cs.profit || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.quantity)}/${fmt(pg.total_quantity)} <span class="${pctColor(cs.quantity || 0, target)}">${fmtPct(cs.quantity || 0)}</span></td>

@@ -1085,6 +1085,9 @@ def _calculate_all_standards(task, recalculate=False):
                 selected=(std.sku_id in selected_set),
                 auto_selected=(std.sku_id in auto_set),
                 comment=std.comment or '',
+                # Snapshot of the active assortment, same as in the optimization
+                # calculation: the document must keep the count it was built with.
+                is_active_assortment=bool(getattr(std.sku, 'is_active', False)),
             )
             ari_by_sku[std.sku_id] = ari
         if std.result_item_id != ari.id:

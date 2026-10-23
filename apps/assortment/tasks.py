@@ -495,6 +495,12 @@ def run_assortment_optimization_task(self, task_id):
                         task_id, sum(1 for v in ldi_entry.values() if v is not None))
 
             ari_to_create = []
+            # Snapshot of the active assortment at calculation time. Read once
+            # (one query) and stored on every row, so the document keeps the
+            # count it was calculated with even after the nomenclature changes.
+            active_now = set(
+                _SKU.objects.filter(is_active=True).values_list('id', flat=True)
+            )
             for sku_id in all_sku_ids:
                 is_in = sku_id in selected
                 threshold = sig_entry.get(sku_id)
@@ -508,6 +514,7 @@ def run_assortment_optimization_task(self, task_id):
                     core_significance=threshold,
                     core_significance_base=sig_base if threshold is not None else None,
                     local_demand_index=ldi,
+                    is_active_assortment=sku_id in active_now,
                 ))
             AssortmentResultItem.objects.bulk_create(ari_to_create)
 

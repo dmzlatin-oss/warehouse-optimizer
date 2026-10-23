@@ -1057,6 +1057,22 @@ def calculation_results_api(request, pk):
     fallback_to_global = not bl_selected
     global_active = set(active_ids)
 
+    # --- Active-assortment counts taken FROM THE DOCUMENT (a snapshot), not from
+    # the nomenclature. SKU.is_active changes over time, so reading it live would
+    # make an old document report a number that differs from what was calculated.
+    # The row set below covers EVERY SKU of the document (matrix and non-matrix).
+    doc_rows = list(AssortmentResultItem.objects.filter(task=task).values_list(
+        'sku_id', 'is_active_assortment'))
+    doc_active_ids = {sid for sid, act in doc_rows if act}
+    doc_active_total = len(doc_active_ids)
+    # business line / product group names for the document's active SKUs
+    doc_active_bl = {}
+    doc_active_pg = {}
+    for sid, bln, pgn in (SKU.objects.filter(id__in=doc_active_ids)
+                          .values_list('id', 'business_line__name', 'product_group__name')):
+        doc_active_bl[sid] = bln or 'Без направления'
+        doc_active_pg[sid] = pgn or 'Без группы'
+
     with connection.cursor() as cursor:
         # Count total SKUs per business line
         total_sku_sql = """
@@ -1104,6 +1120,10 @@ def calculation_results_api(request, pk):
             metrics['name'] = bl_name
             metrics['sku_count'] = len(bl_sel)
             metrics['total_sku_count'] = total_sku_by_bl.get(bl_name, 0)
+            # Active assortment of the DOCUMENT (snapshot), for this business line.
+            metrics['active_sku_count'] = sum(
+                1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name
+            )
             _build_metrics(metrics)
             by_bl.append(metrics)
 
@@ -1162,6 +1182,10 @@ def calculation_results_api(request, pk):
             metrics['name'] = pg_name
             metrics['sku_count'] = len(pg_sel)
             metrics['total_sku_count'] = total_sku_by_pg.get(pg_name, 0)
+            # Active assortment of the DOCUMENT (snapshot), for this product group.
+            metrics['active_sku_count'] = sum(
+                1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name
+            )
             _build_metrics(metrics)
             by_pg.append(metrics)
 
@@ -1169,6 +1193,7 @@ def calculation_results_api(request, pk):
     total_rev = sum(bl['total_revenue'] for bl in by_bl)
     total_sku = sum(bl['total_sku_count'] for bl in by_bl)
     selected_sku = sum(bl['sku_count'] for bl in by_bl)
+    active_sku = doc_active_total
 
     return JsonResponse({
         'task_id': task.id,
@@ -1178,6 +1203,7 @@ def calculation_results_api(request, pk):
         'target_coverage': float(task.target_coverage),
         'sku_count': selected_sku,
         'total_sku_count': total_sku,
+        'active_sku_count': active_sku,
         'coverage': task.result.get('coverage', 0),
         'by_business_line': sorted(by_bl, key=lambda x: -x.get('total_revenue', 0)),
         'by_product_group': sorted(by_pg, key=lambda x: -x.get('total_revenue', 0)),

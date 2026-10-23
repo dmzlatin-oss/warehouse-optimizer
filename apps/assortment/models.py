@@ -109,6 +109,16 @@ class AssortmentResultItem(TimestampedModel):
         verbose_name='Индекс локального спроса'
     )
     comment = models.CharField(max_length=500, blank=True, default='', verbose_name='Комментарий')
+    # Snapshot of SKU.is_active taken when the document was calculated.
+    #
+    # The active-assortment count must come from the DOCUMENT, not from the
+    # nomenclature: SKU.is_active changes over time (an article is retired or
+    # added), so reading it live would make an old document report a different
+    # number every time it is opened. Stored per row, it freezes the figure that
+    # was true at calculation time.
+    is_active_assortment = models.BooleanField(
+        default=False, verbose_name='Активный ассортимент (на момент расчёта)'
+    )
 
     class Meta:
         verbose_name = 'Результат оптимизации'
