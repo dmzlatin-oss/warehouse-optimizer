@@ -5,39 +5,16 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from openpyxl import load_workbook
 from apps.core.data_paths import resolve_data_path
+from apps.core.xlsx_readable import discard_temp_copy
 from apps.sales.models import SalesHistory
 from apps.warehouses.models import Warehouse
 from apps.nomenclature.models import SKU
 
 
 def _ensure_readable_xlsx(file_path):
-    """Если SharedStrings.xml в архиве с заглавной — вернуть нормализованную копию."""
-    import zipfile as _zip
-    with _zip.ZipFile(file_path, 'r') as z:
-        names = z.namelist()
-    has_lower = any(n == 'xl/sharedStrings.xml' for n in names)
-    if has_lower:
-        return file_path
-    has_upper = any(n == 'xl/SharedStrings.xml' for n in names)
-    if not has_upper:
-        return file_path
-
-    dest = file_path + '.normalized.xlsx'
-    with _zip.ZipFile(file_path, 'r') as src:
-        entries = [(item, src.read(item.filename)) for item in src.infolist()]
-    with _zip.ZipFile(dest, 'w', _zip.ZIP_DEFLATED) as target:
-        for info, data in entries:
-            name = 'xl/sharedStrings.xml' if info.filename == 'xl/SharedStrings.xml' else info.filename
-            if name != info.filename:
-                info = _zip.ZipInfo(name, date_time=info.date_time)
-                info.compress_type = _zip.ZIP_DEFLATED
-                info.external_attr = info.external_attr
-            if name.endswith('.xml') or name.endswith('.rels'):
-                text = data.decode('utf-8')
-                text = text.replace('SharedStrings.xml', 'sharedStrings.xml')
-                data = text.encode('utf-8')
-            target.writestr(info, data)
-    return dest
+    """See apps.core.xlsx_readable — the repacked copy goes to temp, not here."""
+    from apps.core.xlsx_readable import ensure_readable_xlsx
+    return ensure_readable_xlsx(file_path)
 
 
 # The 1C export was reworked: the date column was renamed and the client column
@@ -138,7 +115,8 @@ class Command(BaseCommand):
         self.stdout.write(f'  Cached {len(sku_cache)} SKUs')
 
         # Normalize archive if SharedStrings.xml has wrong case (openpyxl needs lowercase)
-        file_path = _ensure_readable_xlsx(file_path)
+        readable_path = _ensure_readable_xlsx(file_path)
+        file_path = readable_path
 
         wb = load_workbook(file_path, read_only=True)
         ws = wb.active
@@ -155,6 +133,7 @@ class Command(BaseCommand):
         if header_row_idx is None:
             self.stderr.write(self.style.ERROR(f'Header row not found in {os.path.basename(file_path)}'))
             wb.close()
+            discard_temp_copy(readable_path)
             return
 
         headers = [cell.value for cell in next(ws.iter_rows(min_row=header_row_idx, max_row=header_row_idx))]
@@ -264,6 +243,9 @@ class Command(BaseCommand):
             SalesHistory.objects.bulk_create(batch, ignore_conflicts=True)
             created += len(batch)
         
+        wb.close()
+        discard_temp_copy(readable_path)
+
         self.stdout.write(self.style.SUCCESS(
             f'Done! Imported: {created} records, {errors} errors'
         ))

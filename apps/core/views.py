@@ -115,6 +115,43 @@ def settings_list(request):
 
     default_channels = _get_setting('default_channels', list(all_channels))
 
+    # --- Data sources: folder paths + auto-import status -----------------
+    # The schedule is read from django-celery-beat, so the page reports what is
+    # actually configured and when it last ran (nothing is hard-coded here).
+    from apps.nomenclature.management.commands.import_new_nomenclature import resolve_data_dir
+
+    nomenclature_dir = resolve_data_dir() or ''
+
+    def _schedule_info(task_name):
+        """Return (enabled, 'HH:MM', last_run_or_None) for a periodic task."""
+        try:
+            from django_celery_beat.models import PeriodicTask
+            pt = PeriodicTask.objects.filter(name=task_name).first()
+        except Exception:
+            return False, None, None
+        if not pt:
+            return False, None, None
+        enabled = bool(pt.enabled)
+        time_str = None
+        if pt.crontab_id:
+            try:
+                c = pt.crontab
+                time_str = f'{int(c.hour):02d}:{int(c.minute):02d}'
+            except Exception:
+                time_str = None
+        if pt.interval_id:
+            try:
+                iv = pt.interval
+                time_str = f'каждые {iv.every} {iv.period}'
+            except Exception:
+                time_str = None
+        last_run = pt.last_run_at
+        return enabled, time_str, last_run
+
+    sales_enabled, sales_time, sales_last = _schedule_info('core.import_new_sales')
+    stock_enabled, stock_time, stock_last = _schedule_info('core.import_new_stock')
+    nom_enabled, nom_time, nom_last = _schedule_info('core.import_new_nomenclature')
+
     context = {
         'service_level': _get_setting('service_level', 95),
         'safety_stock_percentile': str(_get_setting('safety_stock_percentile', 0)),
@@ -129,6 +166,10 @@ def settings_list(request):
         'default_channels': default_channels,
         'stock_data_path': _get_setting('stock_data_path', ''),
         'sales_data_path': _get_setting('sales_data_path', ''),
+        'nomenclature_dir': nomenclature_dir,
+        'sales_schedule': {'enabled': sales_enabled, 'time': sales_time, 'last_run': sales_last},
+        'stock_schedule': {'enabled': stock_enabled, 'time': stock_time, 'last_run': stock_last},
+        'nomenclature_schedule': {'enabled': nom_enabled, 'time': nom_time, 'last_run': nom_last},
     }
     return render(request, 'settings/system_settings.html', context)
 
@@ -469,6 +510,21 @@ def sales_refresh_auto(request):
         messages.success(request, 'Автоматическая загрузка продаж завершена')
     except Exception as e:
         messages.error(request, f'Ошибка загрузки продаж: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
+def nomenclature_refresh_auto(request):
+    """Manual trigger for the nomenclature (ENS) import (same as Celery task)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    try:
+        call_command('import_new_nomenclature')
+        messages.success(request, 'Загрузка справочника номенклатуры (ENS) завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки номенклатуры: {e}')
     return redirect('core:settings_list')
 
 

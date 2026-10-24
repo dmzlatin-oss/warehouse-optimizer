@@ -23,6 +23,13 @@ def import_new_stock_task():
     call_command('import_new_stock')
 
 
+@app.task(name='core.import_new_nomenclature')
+def import_new_nomenclature_task():
+    """Запуск автоматической загрузки справочника номенклатуры (ENS)."""
+    from django.core.management import call_command
+    call_command('import_new_nomenclature')
+
+
 # Начальные значения расписаний (переопределяются в Django admin через django-celery-beat)
 app.conf.beat_schedule = {
     'import-new-sales-daily': {
@@ -32,5 +39,9 @@ app.conf.beat_schedule = {
     'import-new-stock-daily': {
         'task': 'core.import_new_stock',
         'schedule': crontab(hour=4, minute=0),
+    },
+    'import-new-nomenclature-daily': {
+        'task': 'core.import_new_nomenclature',
+        'schedule': crontab(hour=3, minute=30),
     },
 }

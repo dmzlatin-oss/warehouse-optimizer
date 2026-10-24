@@ -46,4 +46,9 @@ class CoreConfig(AppConfig):
             {'minute': '0', 'hour': '4', 'day_of_week': '*', 'day_of_month': '*', 'month_of_year': '*'},
             'Автоматическая загрузка новых файлов остатков (ежедневно в 04:00)',
         )
+        ensure_task(
+            'core.import_new_nomenclature',
+            {'minute': '30', 'hour': '3', 'day_of_week': '*', 'day_of_month': '*', 'month_of_year': '*'},
+            'Автоматическая загрузка справочника номенклатуры из ENS (ежедневно в 03:30)',
+        )
 
