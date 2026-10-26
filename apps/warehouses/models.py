@@ -13,6 +13,12 @@ class Division(TimestampedModel):
     name = models.CharField(max_length=100, unique=True, verbose_name='Название')
     description = models.TextField(blank=True, verbose_name='Описание')
     is_active = models.BooleanField(default=True, verbose_name='Активно')
+    # 1C id of the division, supplied by the warehouse export. Stable across
+    # renames; used to link warehouses to their division by code, not by name.
+    division_id = models.BigIntegerField(
+        null=True, blank=True, unique=True,
+        verbose_name='ID подразделения в 1С',
+    )
 
     class Meta:
         verbose_name = 'Подразделение'
@@ -40,6 +46,22 @@ class Warehouse(TimestampedModel):
     division_ref = models.ForeignKey(
         Division, null=True, blank=True, on_delete=models.SET_NULL,
         related_name='warehouses', verbose_name='Подразделение (справочник)',
+    )
+
+    # --- Identifiers taken from the 1C warehouse export -------------------
+    # The export supplies its own warehouse_id / division_id. They are the
+    # STABLE keys: unlike the display name they do not change when a warehouse
+    # is renamed, and unlike the old ordinal code they do not shift when a row
+    # is inserted into the file. The user's rule is "take the latest code" when
+    # 1C still carries an old duplicate of the same warehouse, so the importer
+    # keeps the highest id seen for a name.
+    warehouse_id = models.BigIntegerField(
+        null=True, blank=True, unique=True,
+        verbose_name='ID склада в 1С',
+    )
+    division_id = models.BigIntegerField(
+        null=True, blank=True,
+        verbose_name='ID подразделения в 1С',
     )
 
     class Meta:

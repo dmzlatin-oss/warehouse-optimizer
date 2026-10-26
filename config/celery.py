@@ -30,6 +30,13 @@ def import_new_nomenclature_task():
     call_command('import_new_nomenclature')
 
 
+@app.task(name='core.import_new_warehouses')
+def import_new_warehouses_task():
+    """Запуск автоматической загрузки справочника складов и подразделений."""
+    from django.core.management import call_command
+    call_command('import_warehouses')
+
+
 # Начальные значения расписаний (переопределяются в Django admin через django-celery-beat)
 app.conf.beat_schedule = {
     'import-new-sales-daily': {
@@ -43,5 +50,9 @@ app.conf.beat_schedule = {
     'import-new-nomenclature-daily': {
         'task': 'core.import_new_nomenclature',
         'schedule': crontab(hour=3, minute=30),
+    },
+    'import-new-warehouses-daily': {
+        'task': 'core.import_new_warehouses',
+        'schedule': crontab(hour=3, minute=45),
     },
 }

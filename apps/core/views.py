@@ -110,6 +110,10 @@ def settings_list(request):
         _set_setting('sales_data_path', request.POST.get('sales_data_path', ''),
                      'Путь к папке с файлами продаж')
 
+        # Notification email (admin can set it here)
+        _set_setting('notification_email', request.POST.get('notification_email', '').strip(),
+                     'Email для автоматической рассылки отчётов')
+
         messages.success(request, 'Настройки сохранены')
         return redirect('core:settings_list')
 
@@ -151,6 +155,7 @@ def settings_list(request):
     sales_enabled, sales_time, sales_last = _schedule_info('core.import_new_sales')
     stock_enabled, stock_time, stock_last = _schedule_info('core.import_new_stock')
     nom_enabled, nom_time, nom_last = _schedule_info('core.import_new_nomenclature')
+    wh_enabled, wh_time, wh_last = _schedule_info('core.import_new_warehouses')
 
     context = {
         'service_level': _get_setting('service_level', 95),
@@ -167,9 +172,11 @@ def settings_list(request):
         'stock_data_path': _get_setting('stock_data_path', ''),
         'sales_data_path': _get_setting('sales_data_path', ''),
         'nomenclature_dir': nomenclature_dir,
+        'notification_email': _get_setting('notification_email', ''),
         'sales_schedule': {'enabled': sales_enabled, 'time': sales_time, 'last_run': sales_last},
         'stock_schedule': {'enabled': stock_enabled, 'time': stock_time, 'last_run': stock_last},
         'nomenclature_schedule': {'enabled': nom_enabled, 'time': nom_time, 'last_run': nom_last},
+        'warehouses_schedule': {'enabled': wh_enabled, 'time': wh_time, 'last_run': wh_last},
     }
     return render(request, 'settings/system_settings.html', context)
 
@@ -525,6 +532,21 @@ def nomenclature_refresh_auto(request):
         messages.success(request, 'Загрузка справочника номенклатуры (ENS) завершена')
     except Exception as e:
         messages.error(request, f'Ошибка загрузки номенклатуры: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
+def warehouses_refresh_auto(request):
+    """Manual trigger for the warehouse import (same as Celery task)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    try:
+        call_command('import_new_warehouses')
+        messages.success(request, 'Загрузка справочника складов завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки складов: {e}')
     return redirect('core:settings_list')
 
 
