@@ -27,6 +27,10 @@ class SalesHistory(TimestampedModel):
         indexes = [
             models.Index(fields=['warehouse', 'sku', 'date']),
             models.Index(fields=['date']),
+            # distinct channel / channel__in filters (settings page, optimization)
+            # run over the whole table; without this index they external-merge
+            # to disk (~700ms on 230K rows).
+            models.Index(fields=['channel']),
         ]
 
     def __str__(self):

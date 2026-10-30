@@ -193,6 +193,35 @@ CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 
+
+def celery_config_check(app_configs=None, **kwargs):
+    """Return a list of warnings when the Celery config is self-contradictory.
+
+    The common production mistake: Redis is installed and CELERY_BROKER_URL
+    points at it, but CELERY_TASK_ALWAYS_EAGER is still truthy. Then the app
+    *looks* wired to a broker yet every task runs inline in the HTTP request,
+    so a multi-minute calculation blocks a gunicorn worker instead of going to
+    the background worker. This is surfaced at `manage.py check` time (registered
+    in apps.core.apps.CoreConfig.ready) and on every server boot.
+    """
+    from django.core.checks import Warning
+
+    eager = CELERY_TASK_ALWAYS_EAGER
+    broker = os.environ.get('CELERY_BROKER_URL', 'memory://')
+    if eager and broker and not broker.startswith('memory://'):
+        return [
+            Warning(
+                'Celery runs in eager mode (ALWAYS_EAGER=1) but CELERY_BROKER_URL '
+                f'is set to {broker!r}. Tasks execute inline in the HTTP request '
+                'instead of on a background worker — long calculations block the '
+                'web server. Set CELERY_TASK_ALWAYS_EAGER=0 once Redis is up.',
+                hint='Set CELERY_TASK_ALWAYS_EAGER=0 in the environment (see DEPLOY.md §9b).',
+                id='celery.W001',
+            )
+        ]
+    return []
+
+
 # Django Tables
 DJANGO_TABLES2_TEMPLATE = 'django_tables2/table.html'
 
