@@ -45,4 +45,11 @@ def resolve_data_path(file_path):
     if os.path.exists(candidate):
         return os.path.abspath(candidate)
 
+    # Look through subdirectories of DATA_DIR (e.g. Sales/, Stock/) so a bare
+    # filename resolves regardless of which export folder it sits in.
+    basename = os.path.basename(expanded)
+    for root, _dirs, files in os.walk(data_dir):
+        if basename in files:
+            return os.path.abspath(os.path.join(root, basename))
+
     return None
