@@ -180,6 +180,18 @@ def run_assortment_optimization_task(self, task_id):
 
         logger.info(f"Task {task_id}: {len(new_products)} new products, include_new={include_new}")
 
+        # --- Статистическая очистка выборки (min_sales_count + IQR) ---
+        # Объединяет строки отгрузки в реализации (заказ × артикул), отсекает
+        # артикулы с числом реализаций меньше порога, затем убирает верхние
+        # IQR-выбросы по объёму. Исходные строки SalesHistory не меняются —
+        # очищенная выборка строится заново на каждом запуске.
+        from .cleaning import clean_for_optimization, DEFAULT_MIN_SALES_COUNT, DEFAULT_IQR_K
+        min_sales_count = params.get('min_sales_count', DEFAULT_MIN_SALES_COUNT)
+        iqr_k = params.get('iqr_k', DEFAULT_IQR_K)
+        cleaned_bl, cleaning_stats = clean_for_optimization(
+            sales, min_sales_count, iqr_k,
+        )
+
         # --- Run optimization per business line ---
         all_selected = set()
         all_fulfilled_orders = set()
@@ -189,19 +201,21 @@ def run_assortment_optimization_task(self, task_id):
         bl_results = {}
         bl_inputs = {}
 
-        for bl_name, bl_sales_list in bl_sales.items():
-            # Build order data for this business line
+        for bl_name, bl_data in cleaned_bl.items():
+            # Build order data for this business line from the CLEANED
+            # implementations (rows already merged per (order, sku), min_sales
+            # and IQR outliers removed).
             order_skus = defaultdict(set)
             order_value = defaultdict(Decimal)
             order_clients = defaultdict(set)
             sku_total = defaultdict(Decimal)
 
-            for sale in bl_sales_list:
-                on = sale.order_number
-                sid = sale.sku_id
+            for impl in bl_data['impls']:
+                on = impl['order']
+                sid = impl['sku']
 
                 # Only include active, non-discontinued SKUs in orders
-                if not sale.sku.is_active or sale.sku.discontinued:
+                if not impl['is_active'] or impl['discontinued']:
                     continue
 
                 # If include_new is False, remove new products from the order
@@ -210,18 +224,18 @@ def run_assortment_optimization_task(self, task_id):
                     continue
 
                 order_skus[on].add(sid)
-                order_clients[on].add(sale.client_code)
+                order_clients[on].update(impl['clients'])
 
                 if task.optimization_criterion == 'orders':
                     order_value[on] = Decimal('1')
                 elif task.optimization_criterion == 'quantity':
-                    order_value[on] += sale.quantity
+                    order_value[on] += Decimal(str(impl['qty']))
                 elif task.optimization_criterion == 'revenue':
-                    order_value[on] += sale.revenue
+                    order_value[on] += Decimal(str(impl['revenue']))
                 elif task.optimization_criterion == 'profit':
-                    order_value[on] += sale.gross_profit
+                    order_value[on] += Decimal(str(impl['profit']))
 
-                sku_total[sid] += sale.revenue
+                sku_total[sid] += Decimal(str(impl['revenue']))
 
             # Remove empty orders (all SKUs were new products)
             empty_orders = [on for on, sids in order_skus.items() if not sids]
@@ -555,6 +569,7 @@ def run_assortment_optimization_task(self, task_id):
             'business_lines': bl_results,
             'core_significance': sig_summary,
             'core_significance_stages': sig_trace,
+            'data_cleaning': cleaning_stats,
         }
 
         task.status = 'completed'

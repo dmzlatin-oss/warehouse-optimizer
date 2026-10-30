@@ -619,12 +619,16 @@ def task_edit(request, pk):
 
         # Update task
         include_new = request.POST.get('include_new') == 'true'
+        min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
+        iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
         representative_wh = Warehouse.objects.filter(division=division).first()
         task.warehouse = representative_wh
         task.division = division
         task.target_coverage = target_coverage
         task.optimization_criterion = criterion
-        task.params = {'date_from': date_from, 'date_to': date_to, 'channels': channels, 'include_new': include_new}
+        task.params = {'date_from': date_from, 'date_to': date_to, 'channels': channels,
+                       'include_new': include_new,
+                       'min_sales_count': min_sales_count, 'iqr_k': iqr_k}
         task.save()
 
         # Clear and recalculate (atomic delete+reset; optimization kept outside)
@@ -715,11 +719,15 @@ def run_optimization(request):
             return redirect('assortment:run_optimization')
 
         include_new = request.POST.get('include_new') == 'true'
+        min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
+        iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
         representative_wh = Warehouse.objects.filter(division=division).first()
         task = AssortmentTask.objects.create(
             warehouse=representative_wh, division=division,
             target_coverage=target_coverage, optimization_criterion=criterion,
-            params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels, 'include_new': include_new},
+            params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels,
+                    'include_new': include_new,
+                    'min_sales_count': min_sales_count, 'iqr_k': iqr_k},
             status='pending',
         )
         run_assortment_optimization_task(task.id)
