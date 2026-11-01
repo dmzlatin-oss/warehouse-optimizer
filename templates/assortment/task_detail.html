@@ -349,6 +349,9 @@ const ALL_FILTERS = [
     { key: 'f_flagship', label: 'Флагман', type: 'select', options: ['Да','Нет'] },
     { key: 'f_selected', label: 'Матрица', type: 'select', options: ['Да','Нет'] },
     { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_exclusion', label: 'Причина исключения', type: 'select', options: [
+        'В матрице', 'Снят / не активный', 'Мало продаж', 'Новинка (не включена)',
+        'Сглаживание (IQR)', 'Не выбран оптимизатором'] },
     // Significance bands mirror the colours in the column, so a filter and a
     // cell read the same way. 'нет данных' is offered separately because an
     // unscored article is not the same as a weak one.
@@ -377,7 +380,7 @@ function defaultState() {
     columnOrder = ALL_COLUMNS.map(c => c.key);
     visibleCols = ALL_COLUMNS.filter(c => c.default).map(c => c.key);
     columnWidths = {};
-    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand'];
+    activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand', 'f_exclusion'];
     filterValues = {};
 }
 defaultState();
@@ -921,7 +924,7 @@ function adoptNewColumns(){
 
 function adoptNewFilters() {
     if (!Array.isArray(activeFilters) || !activeFilters.length) {
-        activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand'];
+        activeFilters = ['f_bl', 'f_pg', 'f_abc', 'f_active', 'f_significance', 'f_local_demand', 'f_exclusion'];
     } else {
         // Filters introduced after the reader saved their settings must appear
         for (const f of ALL_FILTERS) {

@@ -252,6 +252,9 @@ const ALL_FILTERS = [
     { key: 'f_user_reorder_point', label: 'ROP (ручной)', type: 'number', minKey: 'f_user_reorder_point_min', maxKey: 'f_user_reorder_point_max' },
     { key: 'f_user_max_stock', label: 'Макс (ручной)', type: 'number', minKey: 'f_user_max_stock_min', maxKey: 'f_user_max_stock_max' },
     { key: 'f_correction', label: 'Корректировка', type: 'select', options: ['Да','Нет'] },
+    { key: 'f_exclusion', label: 'Причина исключения', type: 'select', options: [
+        'В матрице', 'Снят / не активный', 'Мало продаж', 'Новинка (не включена)',
+        'Сглаживание (IQR)', 'Не выбран оптимизатором'] },
 ];
 
 // Default initial values

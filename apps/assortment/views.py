@@ -9,6 +9,9 @@ import json
 from .models import AssortmentTask
 from .models import AssortmentResultItem
 from .models import AssortmentUserSettings
+from .cleaning import (
+    REASON_INACTIVE, REASON_MIN, REASON_IQR, REASON_NEW, REASON_NOT_SELECTED,
+)
 from apps.storage_standards.models import AssortmentStandard
 from .tasks import run_assortment_optimization_task
 from apps.core import access
@@ -137,6 +140,22 @@ def task_detail_api(request, pk):
         items = items.filter(result_item__selected=True)
     elif f_selected == 'no':
         items = items.filter(result_item__selected=False)
+
+    # Exclusion reason filter: articles NOT in the matrix, grouped by why they were
+    # cut. 'В матрице' = selected; the named reasons are the cut categories.
+    f_exclusion = request.GET.get('f_exclusion', '').strip()
+    if f_exclusion:
+        reason_map = {
+            'В матрице': '',
+            'inactive': REASON_INACTIVE,
+            'min_cut': REASON_MIN,
+            'new_cut': REASON_NEW,
+            'iqr_cut': REASON_IQR,
+            'not_selected': REASON_NOT_SELECTED,
+        }
+        reason = reason_map.get(f_exclusion)
+        if reason is not None:
+            items = items.filter(result_item__exclusion_reason=reason)
 
     # Server-side text/select filters
     for param, field in [
@@ -1298,6 +1317,7 @@ EXPORT_COLUMNS = [
     # Optimization fields
     ('selected', 'Включен в матрицу', 'Включен ли товар в ассортиментную матрицу'),
     ('auto_selected', 'Автоматический выбор', 'Выбран автоматически алгоритмом оптимизации'),
+    ('exclusion_reason', 'Причина исключения', 'Причина, по которой артикул не вошёл в матрицу (пусто, если в матрице)'),
     ('demand_value', 'Значение спроса', 'Значение спроса для оптимизации (заказы/объём/выручка/прибыль)'),
     ('demand_share', 'Доля спроса (%)', 'Доля в общем спросе подразделения'),
     ('is_new', 'Новинка', 'Признак новинки (первые поступления за период)'),

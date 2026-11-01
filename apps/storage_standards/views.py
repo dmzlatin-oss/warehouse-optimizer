@@ -230,6 +230,24 @@ def standards_model_mape_api(request, task_id):
     if f_in_matrix_orig == 'yes': qs = qs.filter(result_item__auto_selected=True)
     elif f_in_matrix_orig == 'no': qs = qs.filter(result_item__auto_selected=False)
 
+    # Exclusion reason filter (articles NOT in the matrix, grouped by why).
+    from apps.assortment.cleaning import (
+        REASON_INACTIVE, REASON_MIN, REASON_IQR, REASON_NEW, REASON_NOT_SELECTED,
+    )
+    f_exclusion = request.GET.get('f_exclusion', '').strip()
+    if f_exclusion:
+        reason_map = {
+            'В матрице': '',
+            'inactive': REASON_INACTIVE,
+            'min_cut': REASON_MIN,
+            'new_cut': REASON_NEW,
+            'iqr_cut': REASON_IQR,
+            'not_selected': REASON_NOT_SELECTED,
+        }
+        reason = reason_map.get(f_exclusion)
+        if reason is not None:
+            qs = qs.filter(result_item__exclusion_reason=reason)
+
     # Apply the SAME dynamic filters as the norms API so that selections made
     # on the norms tab also narrow the models sheet (shared activeFilters state).
     for param, field in [

@@ -151,6 +151,11 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
     min_excluded_skus = set(sku_impl_count) - passing
 
     # 3. IQR на оставшихся реализациях, отдельно по каждому артикулу.
+    #    Убираем ТОЛЬКО выбросные реализации (key), артикул сохраняется, если у
+    #    него остались нормальные отгрузки. Причина iqr_cut НЕ присваивается здесь —
+    #    её определяет двойной прогон CP-SAT в tasks.py (прогон A с выбросами vs
+    #    прогон B без них): артикул получает iqr_cut, только если реально потерялся
+    #    из-за сглаживания. Здесь строим две выборки.
     impl_by_sku = defaultdict(list)
     for key in impl:
         sku = key[2]
@@ -158,7 +163,6 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
             impl_by_sku[sku].append(key)
 
     outlier_keys = set()
-    iqr_excluded_skus = set()
     if iqr_on:
         for sku, keys in impl_by_sku.items():
             volumes = [impl[k_]['qty'] for k_ in keys]
@@ -168,9 +172,9 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
             for key in keys:
                 if impl[key]['qty'] > ub:
                     outlier_keys.add(key)
-                    iqr_excluded_skus.add(sku)
 
-    # 4. Разложить SKU по причинам (приоритет: inactive > min > new > iqr).
+    # 4. Разложить SKU по причинам (приоритет: inactive > min > new).
+    #    iqr_cut определяется CP-SAT (двойной прогон), здесь его нет.
     reasons = {}
     for sku in sku_impl_count:
         if not sku_active.get(sku, False):
@@ -179,21 +183,23 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
             reasons[sku] = REASON_MIN
         elif not include_new and sku in new_products:
             reasons[sku] = REASON_NEW
-        elif sku in iqr_excluded_skus:
-            reasons[sku] = REASON_IQR
         else:
-            reasons[sku] = None  # прошёл все отборы — кандидат в матрицу
+            reasons[sku] = None  # кандидат в матрицу (финальная причина — CP-SAT)
 
-    # 5. Собрать финальную (после IQR) и промежуточную (после min_cut) выборки.
+    # 5. Собрать выборки.
+    #    impls_no_iqr (прогон A): все passing SKU, все реализации (с выбросами).
+    #    impls (прогон B): passing SKU, выбросные реализации убраны. Артикул, у
+    #    которого все реализации были выбросами, в impls не попадает (его нет в
+    #    skus) — CP-SAT пометит его iqr_cut.
     by_bl = defaultdict(lambda: {'impls': [], 'impls_no_iqr': [], 'skus': set()})
     for (bl, order, sku), agg in impl.items():
         reason = reasons.get(sku)
         if reason is not None:
-            continue
-        row_no_iqr = _impl_row(order, sku, agg, agg['clients'])
-        by_bl[bl]['impls_no_iqr'].append(row_no_iqr)
-        if sku not in outlier_keys:
-            by_bl[bl]['impls'].append(_impl_row(order, sku, agg, agg['clients']))
+            continue  # inactive / min_cut / new_cut — не в матрице
+        row = _impl_row(order, sku, agg, agg['clients'])
+        by_bl[bl]['impls_no_iqr'].append(row)
+        if (bl, order, sku) not in outlier_keys:
+            by_bl[bl]['impls'].append(row)
             by_bl[bl]['skus'].add(sku)
 
     # 6. Подсчитать отсечённые объёмы по причинам, сгруппированные по BL и PG.
@@ -212,7 +218,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
         _SKU.objects.filter(id__in=sku_active).values_list('id', 'product_group__name')
     )
 
-    # kept — SKU, прошедшие в матрицу (финальная выборка)
+    # kept — SKU, прошедшие в матрицу (финальная выборка, без выбросов)
     for bl, data in by_bl.items():
         for row in data['impls']:
             pg = sku_pg_names.get(row['sku'], 'Без группы')
@@ -221,11 +227,23 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
                 tgt['profit'] += row['profit']
                 tgt['qty'] += row['qty']
                 tgt['orders'].add(row['order'])
-    # отсечения — по всем реализациям, разложенным по причине SKU
+    # iqr_cut (объём) — выбросные реализации (outlier_keys). Это объём, отсечённый
+    # сглаживанием. SKU с выбросами остаются в матрице (причина None), но их
+    # разовые крупные отгрузки не доходят до CP-SAT.
+    for key in outlier_keys:
+        bl, order, sku = key
+        agg = impl[key]
+        pg = sku_pg_names.get(sku, 'Без группы')
+        for tgt in (bl_totals[bl]['iqr_cut'], pg_totals[pg]['iqr_cut']):
+            tgt['revenue'] += agg['revenue']
+            tgt['profit'] += agg['profit']
+            tgt['qty'] += agg['qty']
+            tgt['orders'].add(order)
+    # остальные отсечения — по всем реализациям SKU с причиной (inactive/min/new)
     for (bl, order, sku), agg in impl.items():
         reason = reasons.get(sku)
-        if reason is None:
-            continue  # в матрице (kept уже посчитан)
+        if reason in (None, REASON_IQR):
+            continue  # в матрице или уже посчитан как выброс
         pg = sku_pg_names.get(sku, 'Без группы')
         for tgt in (bl_totals[bl][reason], pg_totals[pg][reason]):
             tgt['revenue'] += agg['revenue']
@@ -241,7 +259,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
 
     stats = {
         'min_sales_excluded': min_excluded,
-        'outliers_removed': len(iqr_excluded_skus),
+        'outliers_removed': len(outlier_keys),
         'implementations': sum(len(v['impls']) for v in by_bl.values()),
         'skus': sum(len(v['skus']) for v in by_bl.values()),
         'min_sales_count': eff_min,
@@ -252,7 +270,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
     logger.info(
         'data cleaning: min_sales_count=%s excluded=%d, iqr_k=%s outliers=%d, '
         'impls=%d skus=%d',
-        eff_min, min_excluded, k, len(iqr_excluded_skus),
+        eff_min, min_excluded, k, len(outlier_keys),
         stats['implementations'], stats['skus'],
     )
     return by_bl, {'reasons': reasons, 'stats': stats}
