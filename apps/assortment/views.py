@@ -1124,9 +1124,10 @@ def calculation_results_api(request, pk):
 
     active_ids = set(SKU.objects.filter(id__in=src_ids, is_active=True, discontinued=False).values_list('id', flat=True))
     bl_map = dict(SKU.objects.filter(id__in=active_ids).values_list('id', 'business_line__name'))
-    # Отсечённые объёмы из статистической очистки (по BL и PG). Есть только у
-    # документов, посчитанных с очисткой (data_cleaning в result).
-    dc_stats = (task.result or {}).get('data_cleaning', {}).get('stats', {}) or {}
+    # Отсечённые объёмы из статистической очистки (по BL и PG). data_cleaning —
+    # это сам stats dict (cleaning_stats), by_bl_totals/by_pg_totals на верхнем
+    # уровне. Есть только у документов, посчитанных с очисткой.
+    dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
     bl_totals = dc_stats.get('by_bl_totals', {}) or {}
     pg_totals = dc_stats.get('by_pg_totals', {}) or {}
     bl_selected = {}
