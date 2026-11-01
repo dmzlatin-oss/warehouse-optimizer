@@ -334,13 +334,13 @@ def run_assortment_optimization_task(self, task_id):
                 'total_orders': total_orders,
                 'coverage': coverage,
                 'sku_count': len(selected),
-                'total_sku_count': len(sku_total),
+                'total_sku_count': len(st),
             }
 
             # Merge into global results
             all_selected.update(selected)
             all_fulfilled_orders.update(fulfilled_orders)
-            total_covered_value += Decimal(sum(order_value[on] for on in fulfilled_orders))
+            total_covered_value += Decimal(sum(ov[on] for on in fulfilled_orders))
 
             logger.info(f"  BL '{bl_name}' done: {len(selected)} SKUs, coverage={coverage:.1f}%")
 
@@ -562,7 +562,7 @@ def run_assortment_optimization_task(self, task_id):
                     reason = cleaning_reasons[sku_id]
                 elif sku_id not in active_now:
                     reason = REASON_INACTIVE
-                elif eff_min > 0:
+                elif cleaning_stats.get('min_sales_count', 0) > 0:
                     reason = REASON_MIN
                 else:
                     reason = REASON_NOT_SELECTED

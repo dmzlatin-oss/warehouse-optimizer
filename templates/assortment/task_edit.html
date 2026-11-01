@@ -38,7 +38,7 @@
 
             <div class="mb-4">
                 <label class="block text-sm font-medium text-gray-700 mb-2">Целевое покрытие (%)</label>
-                <input type="number" name="target_coverage" value="{{ task.target_coverage }}" min="50" max="100" step="0.5"
+                <input type="number" name="target_coverage" value="{% load l10n %}{% localize off %}{{ task.target_coverage|default:'95' }}{% endlocalize %}" min="50" max="100" step="0.5"
                     class="w-full border rounded-lg px-3 py-2">
             </div>
 
