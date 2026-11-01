@@ -440,6 +440,9 @@ def standards_model_mape_api(request, task_id):
             'ss_method': s.ss_method,
             'selected': bool(s.result_item.selected) if s.result_item else False,
             'auto_selected': bool(s.result_item.auto_selected) if s.result_item else False,
+            # Причина исключения из матрицы (пусто, если SKU в матрице).
+            'exclusion_reason': (s.result_item.exclusion_reason
+                                 if s.result_item else ''),
             # Core significance, produced by the optimization run. None means the
             # article was never placed by the sweep - not a weak article.
             'core_significance': (s.result_item.core_significance

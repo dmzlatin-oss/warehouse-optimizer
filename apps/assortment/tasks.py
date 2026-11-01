@@ -185,14 +185,90 @@ def run_assortment_optimization_task(self, task_id):
         # артикулы с числом реализаций меньше порога, затем убирает верхние
         # IQR-выбросы по объёму. Исходные строки SalesHistory не меняются —
         # очищенная выборка строится заново на каждом запуске.
-        from .cleaning import clean_for_optimization, DEFAULT_MIN_SALES_COUNT, DEFAULT_IQR_K
+        from .cleaning import (
+            clean_for_optimization, DEFAULT_MIN_SALES_COUNT, DEFAULT_IQR_K,
+            REASON_INACTIVE, REASON_MIN, REASON_IQR, REASON_NEW, REASON_NOT_SELECTED,
+        )
         min_sales_count = params.get('min_sales_count', DEFAULT_MIN_SALES_COUNT)
         iqr_k = params.get('iqr_k', DEFAULT_IQR_K)
-        cleaned_bl, cleaning_stats = clean_for_optimization(
+        cleaned_bl, cleaning_out = clean_for_optimization(
             sales, min_sales_count, iqr_k,
+            include_new=include_new, new_products=new_products,
         )
+        cleaning_reasons = cleaning_out['reasons']
+        cleaning_stats = cleaning_out['stats']
 
-        # --- Run optimization per business line ---
+        # --- Два прогона CP-SAT для определения причины исключения SKU ---
+        # A: промежуточная выборка (после min_sales, С выбросами) — без сглаживания.
+        # B: финальная выборка (после IQR) — с сглаживанием.
+        # SKU, вошедший в A, но не вошедший в B, исключён именно сглаживанием.
+        def _build_orders(impls):
+            """Построить заказы из списка реализаций для одного прогона CP-SAT."""
+            order_skus = defaultdict(set)
+            order_value = defaultdict(Decimal)
+            order_clients = defaultdict(set)
+            sku_total = defaultdict(Decimal)
+            for impl in impls:
+                on = impl['order']
+                sid = impl['sku']
+                if not impl['is_active'] or impl['discontinued']:
+                    continue
+                if not include_new and sid in new_products:
+                    continue
+                order_skus[on].add(sid)
+                order_clients[on].update(impl['clients'])
+                if task.optimization_criterion == 'orders':
+                    order_value[on] = Decimal('1')
+                elif task.optimization_criterion == 'quantity':
+                    order_value[on] += Decimal(str(impl['qty']))
+                elif task.optimization_criterion == 'revenue':
+                    order_value[on] += Decimal(str(impl['revenue']))
+                elif task.optimization_criterion == 'profit':
+                    order_value[on] += Decimal(str(impl['profit']))
+                sku_total[sid] += Decimal(str(impl['revenue']))
+            empty_orders = [on for on, sids in order_skus.items() if not sids]
+            for on in empty_orders:
+                del order_skus[on]
+                del order_value[on]
+                order_clients.pop(on, None)
+            return order_skus, order_value, order_clients, sku_total
+
+        def _solve(orders_data, sku_list, total_value, target_frac):
+            """CP-SAT на готовом наборе заказов. Возвращает (selected, fulfilled, coverage)."""
+            try:
+                selected, fulfilled_orders, coverage = _cpsat_solve(
+                    orders_data, sku_list, float(total_value), target_frac, timeout=120
+                )
+            except RuntimeError as e:
+                logger.warning(f"  CP-SAT failed ({e}), greedy fallback")
+                # Greedy: add SKUs by per-SKU value contribution until target met.
+                target_val = target_frac * float(total_value)
+                sku_contribution = defaultdict(float)
+                for od in orders_data:
+                    sids = od['skus']
+                    per_sku = od['value'] / len(sids) if sids else 0
+                    for sid in sids:
+                        sku_contribution[sid] += per_sku
+                sorted_skus = sorted(sku_contribution.keys(), key=lambda s: sku_contribution[s], reverse=True)
+                selected = set()
+                covered_val = 0.0
+                fulfilled_orders = set()
+                for sku_id in sorted_skus:
+                    selected.add(sku_id)
+                    for od in orders_data:
+                        on = od['id']
+                        if on not in fulfilled_orders and od['skus'].issubset(selected):
+                            fulfilled_orders.add(on)
+                            covered_val += od['value']
+                    if covered_val >= target_val:
+                        break
+                coverage = covered_val / float(total_value) * 100 if total_value > 0 else 0
+            return selected, fulfilled_orders, coverage
+
+        # Причины исключения SKU (кроме selected=True). Заполняются в цикле.
+        sku_reason = {}
+
+        # --- Run optimization per business line (двойной прогон) ---
         all_selected = set()
         all_fulfilled_orders = set()
         total_covered_value = Decimal('0')
@@ -202,93 +278,49 @@ def run_assortment_optimization_task(self, task_id):
         bl_inputs = {}
 
         for bl_name, bl_data in cleaned_bl.items():
-            # Build order data for this business line from the CLEANED
-            # implementations (rows already merged per (order, sku), min_sales
-            # and IQR outliers removed).
-            order_skus = defaultdict(set)
-            order_value = defaultdict(Decimal)
-            order_clients = defaultdict(set)
-            sku_total = defaultdict(Decimal)
+            # Промежуточная (после min_cut, с выбросами) и финальная (после IQR).
+            osk_a, ov_a, oc_a, st_a = _build_orders(bl_data['impls_no_iqr'])
+            osk, ov, oc, st = _build_orders(bl_data['impls'])
 
-            for impl in bl_data['impls']:
-                on = impl['order']
-                sid = impl['sku']
-
-                # Only include active, non-discontinued SKUs in orders
-                if not impl['is_active'] or impl['discontinued']:
-                    continue
-
-                # If include_new is False, remove new products from the order
-                # (Variant B: order stays, new SKUs removed from its composition)
-                if not include_new and sid in new_products:
-                    continue
-
-                order_skus[on].add(sid)
-                order_clients[on].update(impl['clients'])
-
-                if task.optimization_criterion == 'orders':
-                    order_value[on] = Decimal('1')
-                elif task.optimization_criterion == 'quantity':
-                    order_value[on] += Decimal(str(impl['qty']))
-                elif task.optimization_criterion == 'revenue':
-                    order_value[on] += Decimal(str(impl['revenue']))
-                elif task.optimization_criterion == 'profit':
-                    order_value[on] += Decimal(str(impl['profit']))
-
-                sku_total[sid] += Decimal(str(impl['revenue']))
-
-            # Remove empty orders (all SKUs were new products)
-            empty_orders = [on for on, sids in order_skus.items() if not sids]
-            for on in empty_orders:
-                del order_skus[on]
-                del order_value[on]
-                order_clients.pop(on, None)
-
-            total_orders = len(order_skus)
-            total_value = sum(order_value.values())
+            total_orders = len(osk)
+            total_value = sum(ov.values())
             total_all_value += total_value
             total_all_orders += total_orders
 
-            logger.info(f"  BL '{bl_name}': orders={total_orders}, skus={len(sku_total)}")
-
-            # --- CP-SAT optimization for this business line ---
-            orders_data = [
-                {'id': on, 'skus': sids, 'value': float(order_value[on])}
-                for on, sids in order_skus.items()
-            ]
-            sku_list = list(sku_total.keys())
+            sku_list = list(st.keys())
             target_frac = float(task.target_coverage) / 100.0
 
-            try:
-                selected, fulfilled_orders, coverage = _cpsat_solve(
-                    orders_data, sku_list, float(total_value), target_frac, timeout=120
-                )
-            except RuntimeError as e:
-                logger.warning(f"  BL '{bl_name}': CP-SAT failed ({e}), falling back to greedy")
-                # Fallback: greedy
-                target_val = target_frac * float(total_value)
-                sku_contribution = defaultdict(float)
-                for on, sids in order_skus.items():
-                    per_sku = float(order_value[on]) / len(sids) if sids else 0
-                    for sid in sids:
-                        sku_contribution[sid] += per_sku
-                sorted_skus = sorted(sku_contribution.keys(), key=lambda s: sku_contribution[s], reverse=True)
-                selected = set()
-                covered_val = Decimal('0')
-                fulfilled_orders = set()
-                for sku_id in sorted_skus:
-                    selected.add(sku_id)
-                    for on, sids in order_skus.items():
-                        if on not in fulfilled_orders and sids.issubset(selected):
-                            fulfilled_orders.add(on)
-                            covered_val += order_value[on]
-                    if float(covered_val) >= target_val:
-                        break
-                coverage = float(covered_val) / float(total_value) * 100 if total_value > 0 else 0
+            # Прогон A: без сглаживания.
+            orders_data_a = [
+                {'id': on, 'skus': sids, 'value': float(ov_a[on])}
+                for on, sids in osk_a.items()
+            ]
+            selected_no_iqr, _f_a, _c_a = _solve(
+                orders_data_a, sku_list, float(sum(ov_a.values()) or 1), target_frac)
 
-            # Keep the line's orders for the significance sweep below. Without this
-            # the sweep would have to re-query and re-group every sale just to answer
-            # the same question twelve more times.
+            # Прогон B: с сглаживанием (очищенная выборка).
+            orders_data = [
+                {'id': on, 'skus': sids, 'value': float(ov[on])}
+                for on, sids in osk.items()
+            ]
+            selected, fulfilled_orders, coverage = _solve(
+                orders_data, sku_list, float(total_value), target_frac)
+
+            # Причины: iqr_cut = вошли в A, но не в B.
+            iqr_cut_skus = selected_no_iqr - selected
+            for sid in sku_list:
+                if sid in selected:
+                    sku_reason[sid] = ''  # в матрице
+                elif sid in iqr_cut_skus:
+                    sku_reason[sid] = REASON_IQR
+                else:
+                    sku_reason[sid] = REASON_NOT_SELECTED
+
+            logger.info(
+                f"  BL '{bl_name}': orders={total_orders}, skus={len(sku_list)}, "
+                f"selected={len(selected)}, iqr_cut={len(iqr_cut_skus)}")
+
+            # Keep the line's orders for the significance sweep below.
             bl_inputs[bl_name] = {
                 'orders': orders_data,
                 'total_value': float(total_value),
@@ -519,6 +551,21 @@ def run_assortment_optimization_task(self, task_id):
                 is_in = sku_id in selected
                 threshold = sig_entry.get(sku_id)
                 ldi = ldi_entry.get(sku_id)
+                # Причина исключения (пусто, если SKU в матрице). Приоритет:
+                #   в матрице -> sku_reason (iqr_cut/not_selected) -> cleaning_reasons
+                #   (inactive/min_cut/new_cut) -> SKU без продаж в подразделении.
+                if is_in:
+                    reason = ''
+                elif sku_id in sku_reason:
+                    reason = sku_reason[sku_id]
+                elif sku_id in cleaning_reasons:
+                    reason = cleaning_reasons[sku_id]
+                elif sku_id not in active_now:
+                    reason = REASON_INACTIVE
+                elif eff_min > 0:
+                    reason = REASON_MIN
+                else:
+                    reason = REASON_NOT_SELECTED
                 ari_to_create.append(AssortmentResultItem(
                     task=task, sku_id=sku_id,
                     selected=is_in,
@@ -529,6 +576,7 @@ def run_assortment_optimization_task(self, task_id):
                     core_significance_base=sig_base if threshold is not None else None,
                     local_demand_index=ldi,
                     is_active_assortment=sku_id in active_now,
+                    exclusion_reason=reason,
                 ))
             AssortmentResultItem.objects.bulk_create(ari_to_create)
 

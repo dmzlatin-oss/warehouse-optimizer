@@ -119,6 +119,18 @@ class AssortmentResultItem(TimestampedModel):
     is_active_assortment = models.BooleanField(
         default=False, verbose_name='Активный ассортимент (на момент расчёта)'
     )
+    # Причина, по которой артикул НЕ вошёл в матрицу (для SKU со selected=False).
+    # Определяется двойным прогоном CP-SAT: A (после min_sales, с выбросами) и
+    # B (очищенная, после IQR). Приоритет причин:
+    #   inactive      — не активный / снятый с производства
+    #   min_cut       — число реализаций < min_sales_count
+    #   new_cut       — активная новинка при include_new=False
+    #   iqr_cut       — вошёл в прогон A, но не в B (исключён именно сглаживанием)
+    #   not_selected  — прошёл все отборы, но не выбран оптимизатором
+    # Для SKU со selected=True поле пустое.
+    exclusion_reason = models.CharField(
+        max_length=16, blank=True, default='',
+        verbose_name='Причина исключения из матрицы')
 
     class Meta:
         verbose_name = 'Результат оптимизации'

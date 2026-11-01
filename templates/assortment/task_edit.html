@@ -61,13 +61,13 @@
                     <div class="grid grid-cols-2 gap-4">
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">Мин. число продаж (0 = выкл.)</label>
-                            <input type="number" name="min_sales_count" value="{{ task.params.min_sales_count|default:'1.5' }}" min="0" step="0.5"
+                            <input type="number" name="min_sales_count" value="{% load l10n %}{% localize off %}{{ task.params.min_sales_count|default:'4' }}{% endlocalize %}" min="0" step="0.5"
                                 class="w-full border rounded-lg px-3 py-2">
                             <p class="text-xs text-gray-500 mt-1">Артикулы с числом реализаций меньше порога исключаются из матрицы.</p>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">Коэфф. IQR выбросов (0 = выкл.)</label>
-                            <input type="number" name="iqr_k" value="{{ task.params.iqr_k|default:'1.5' }}" min="0" step="0.1"
+                            <input type="number" name="iqr_k" value="{% load l10n %}{% localize off %}{{ task.params.iqr_k|default:'1.5' }}{% endlocalize %}" min="0" step="0.1"
                                 class="w-full border rounded-lg px-3 py-2">
                             <p class="text-xs text-gray-500 mt-1">Верхние выбросы по объёму убираются: &gt; Q3 + k·(Q3−Q1).</p>
                         </div>

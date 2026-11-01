@@ -40,6 +40,16 @@ logger = logging.getLogger(__name__)
 DEFAULT_MIN_SALES_COUNT = 1.5
 DEFAULT_IQR_K = 1.5
 
+# Категории причин исключения артикула из матрицы (порядок = приоритет).
+REASON_INACTIVE = 'inactive'      # не активный / снятый с производства
+REASON_MIN = 'min_cut'            # число реализаций < min_sales_count
+REASON_IQR = 'iqr_cut'            # исключён именно сглаживанием
+REASON_NEW = 'new_cut'            # активная новинка при include_new=False
+REASON_NOT_SELECTED = 'not_selected'  # прошёл отборы, но не выбран оптимизатором
+
+# Показатели, по которым разбиваются отсечённые объёмы.
+METRICS = ('revenue', 'profit', 'qty', 'orders')
+
 
 def _upper_fence(volumes, k):
     """Верхняя граница IQR: Q3 + k * (Q3 - Q1)."""
@@ -47,25 +57,58 @@ def _upper_fence(volumes, k):
     return q3 + k * (q3 - q1)
 
 
-def clean_for_optimization(sales, min_sales_count, iqr_k):
-    """Построить очищенную выборку реализаций, сгруппированную по направлениям.
+def _blank_totals():
+    """Пустой набор сумм по показателям."""
+    return {m: 0.0 for m in METRICS}
+
+
+def _acc(dst, agg):
+    """Накопить объёмы реализации в dst (показатели + число заказов)."""
+    dst['revenue'] += agg['revenue']
+    dst['profit'] += agg['profit']
+    dst['qty'] += agg['qty']
+    dst['orders'] += 1
+
+
+def _impl_row(order, sku, agg, clients):
+    return {
+        'order': order, 'sku': sku, 'qty': agg['qty'],
+        'revenue': agg['revenue'], 'profit': agg['profit'],
+        'clients': clients, 'is_active': agg['is_active'],
+        'discontinued': agg['discontinued'],
+    }
+
+
+def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
+                           new_products=None):
+    """Построить выборки реализаций и разложить отсечения по причинам.
 
     Args:
         sales: итерируемый набор строк SalesHistory (уже отфильтрован по
             подразделению/периоду/каналам), с select_related('sku', 'sku__business_line').
         min_sales_count: порог числа реализаций артикула (0 = выкл).
         iqr_k: коэффициент IQR (0 = выкл).
+        include_new: учитывать ли новинки в матрице.
+        new_products: set sku_id новинок (для категории new_cut).
 
     Returns:
-        by_bl: {business_line: {'impls': [impl, ...], 'skus': set}}
-            impl = {'order', 'sku', 'qty', 'revenue', 'profit', 'clients',
-                    'is_active', 'discontinued'}
-        stats: {'min_sales_excluded', 'outliers_removed', 'implementations',
-                'skus', 'min_sales_count', 'iqr_k'}
+        by_bl: {business_line: {
+            'impls': [impl, ...],          # финальная очищенная выборка (после IQR)
+            'impls_no_iqr': [impl, ...],   # промежуточная (после min_cut, с выбросами)
+            'skus': set,                   # SKU в финальной выборке
+        }}
+        reasons: {sku_id: reason_str | None}  # None = прошёл в матрицу
+        stats: {
+            'min_sales_excluded', 'outliers_removed', 'implementations',
+            'skus', 'min_sales_count', 'iqr_k',
+            'by_bl_totals': {bl: {'kept': {...}, 'inactive': {...},
+                                  'min_cut': {...}, 'iqr_cut': {...}, 'new_cut': {...}}},
+        }
     """
     min_count = float(min_sales_count or 0)
     k = float(iqr_k or 0)
     iqr_on = k > 0
+    new_products = set(new_products or [])
 
     # IQR активен => порог min_sales_count не меньше 2 (см. ТЗ).
     eff_min = min_count
@@ -74,6 +117,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k):
 
     # 1. Объединить строки отгрузки в одну реализацию на (направление, заказ, артикул).
     impl = {}  # (bl, order, sku) -> aggregate
+    sku_active = {}  # sku -> is_active (из первой реализации)
     for s in sales:
         bl = str(s.sku.business_line) if s.sku.business_line else 'Без направления'
         key = (bl, s.order_number, s.sku_id)
@@ -90,6 +134,8 @@ def clean_for_optimization(sales, min_sales_count, iqr_k):
         agg['revenue'] += float(s.revenue or 0)
         agg['profit'] += float(s.gross_profit or 0)
         agg['clients'].add(s.client_code)
+        if s.sku_id not in sku_active:
+            sku_active[s.sku_id] = bool(s.sku.is_active)
 
     # 2. Посчитать число реализаций на артикул и применить min_sales_count.
     sku_impl_count = defaultdict(int)
@@ -102,6 +148,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k):
         else {sku for sku, c in sku_impl_count.items() if c >= eff_min}
     )
     min_excluded = len(sku_impl_count) - len(passing)
+    min_excluded_skus = set(sku_impl_count) - passing
 
     # 3. IQR на оставшихся реализациях, отдельно по каждому артикулу.
     impl_by_sku = defaultdict(list)
@@ -111,6 +158,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k):
             impl_by_sku[sku].append(key)
 
     outlier_keys = set()
+    iqr_excluded_skus = set()
     if iqr_on:
         for sku, keys in impl_by_sku.items():
             volumes = [impl[k_]['qty'] for k_ in keys]
@@ -120,39 +168,91 @@ def clean_for_optimization(sales, min_sales_count, iqr_k):
             for key in keys:
                 if impl[key]['qty'] > ub:
                     outlier_keys.add(key)
+                    iqr_excluded_skus.add(sku)
 
-    # 4. Собрать очищенные реализации по направлениям.
-    by_bl = defaultdict(lambda: {'impls': [], 'skus': set()})
-    outliers_removed = 0
+    # 4. Разложить SKU по причинам (приоритет: inactive > min > new > iqr).
+    reasons = {}
+    for sku in sku_impl_count:
+        if not sku_active.get(sku, False):
+            reasons[sku] = REASON_INACTIVE
+        elif sku in min_excluded_skus:
+            reasons[sku] = REASON_MIN
+        elif not include_new and sku in new_products:
+            reasons[sku] = REASON_NEW
+        elif sku in iqr_excluded_skus:
+            reasons[sku] = REASON_IQR
+        else:
+            reasons[sku] = None  # прошёл все отборы — кандидат в матрицу
+
+    # 5. Собрать финальную (после IQR) и промежуточную (после min_cut) выборки.
+    by_bl = defaultdict(lambda: {'impls': [], 'impls_no_iqr': [], 'skus': set()})
     for (bl, order, sku), agg in impl.items():
-        if sku not in passing or (bl, order, sku) in outlier_keys:
-            if (bl, order, sku) in outlier_keys:
-                outliers_removed += 1
+        reason = reasons.get(sku)
+        if reason is not None:
             continue
-        by_bl[bl]['impls'].append({
-            'order': order,
-            'sku': sku,
-            'qty': agg['qty'],
-            'revenue': agg['revenue'],
-            'profit': agg['profit'],
-            'clients': agg['clients'],
-            'is_active': agg['is_active'],
-            'discontinued': agg['discontinued'],
-        })
-        by_bl[bl]['skus'].add(sku)
+        row_no_iqr = _impl_row(order, sku, agg, agg['clients'])
+        by_bl[bl]['impls_no_iqr'].append(row_no_iqr)
+        if sku not in outlier_keys:
+            by_bl[bl]['impls'].append(_impl_row(order, sku, agg, agg['clients']))
+            by_bl[bl]['skus'].add(sku)
+
+    # 6. Подсчитать отсечённые объёмы по причинам, сгруппированные по BL и PG.
+    #    orders — число DISTINCT заказов (не реализаций), чтобы метрика "заказы"
+    #    совпадала по смыслу с покрытием (distinct order_number).
+    _cats = ('kept', 'inactive', 'min_cut', 'iqr_cut', 'new_cut')
+
+    def _new_totals():
+        return {cat: {**_blank_totals(), 'orders': set()} for cat in _cats}
+
+    bl_totals = defaultdict(_new_totals)
+    pg_totals = defaultdict(_new_totals)
+    # Названия товарных групп подгружаем один раз по всем SKU из выборки.
+    from apps.nomenclature.models import SKU as _SKU
+    sku_pg_names = dict(
+        _SKU.objects.filter(id__in=sku_active).values_list('id', 'product_group__name')
+    )
+
+    # kept — SKU, прошедшие в матрицу (финальная выборка)
+    for bl, data in by_bl.items():
+        for row in data['impls']:
+            pg = sku_pg_names.get(row['sku'], 'Без группы')
+            for tgt in (bl_totals[bl]['kept'], pg_totals[pg]['kept']):
+                tgt['revenue'] += row['revenue']
+                tgt['profit'] += row['profit']
+                tgt['qty'] += row['qty']
+                tgt['orders'].add(row['order'])
+    # отсечения — по всем реализациям, разложенным по причине SKU
+    for (bl, order, sku), agg in impl.items():
+        reason = reasons.get(sku)
+        if reason is None:
+            continue  # в матрице (kept уже посчитан)
+        pg = sku_pg_names.get(sku, 'Без группы')
+        for tgt in (bl_totals[bl][reason], pg_totals[pg][reason]):
+            tgt['revenue'] += agg['revenue']
+            tgt['profit'] += agg['profit']
+            tgt['qty'] += agg['qty']
+            tgt['orders'].add(order)
+
+    def _finalize(totals):
+        return {
+            key: {cat: {**v, 'orders': len(v['orders'])} for cat, v in cats.items()}
+            for key, cats in totals.items()
+        }
 
     stats = {
         'min_sales_excluded': min_excluded,
-        'outliers_removed': outliers_removed,
+        'outliers_removed': len(iqr_excluded_skus),
         'implementations': sum(len(v['impls']) for v in by_bl.values()),
-        'skus': len(passing),
+        'skus': sum(len(v['skus']) for v in by_bl.values()),
         'min_sales_count': eff_min,
         'iqr_k': k,
+        'by_bl_totals': _finalize(bl_totals),
+        'by_pg_totals': _finalize(pg_totals),
     }
     logger.info(
         'data cleaning: min_sales_count=%s excluded=%d, iqr_k=%s outliers=%d, '
         'impls=%d skus=%d',
-        eff_min, min_excluded, k, outliers_removed,
-        stats['implementations'], len(passing),
+        eff_min, min_excluded, k, len(iqr_excluded_skus),
+        stats['implementations'], stats['skus'],
     )
-    return by_bl, stats
+    return by_bl, {'reasons': reasons, 'stats': stats}

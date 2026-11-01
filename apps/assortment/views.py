@@ -105,7 +105,7 @@ def task_detail_api(request, pk):
         'sku__box_package_size', 'sku__collection_year', 'sku__discontinued',
         'sku__made_to_order', 'sku__package_type', 'sku__unit_of_measure_ax',
         'sku__business_line__name', 'sku__product_group__name',
-        'result_item__comment', 'result_item__selected',
+        'result_item__comment', 'result_item__selected', 'result_item__exclusion_reason',
         'result_item__auto_selected', 'result_item__core_significance',
         'result_item__core_significance_base', 'result_item__local_demand_index',
         'result_item__demand_value',
@@ -198,6 +198,7 @@ def task_detail_api(request, pk):
             'comment': item['result_item__comment'] or '',
             'selected': bool(item['result_item__selected']),
             'auto_selected': bool(item['result_item__auto_selected']),
+            'exclusion_reason': item['result_item__exclusion_reason'] or '',
             # Core significance: the lowest matrix target at which the article enters.
             # Null means the parallel sweep has not been run for this document - which
             # is not the same as "unimportant", so the UI must not colour it.
@@ -1007,6 +1008,52 @@ def _build_metrics(result_dict):
     }
 
 
+_CUT_REASONS = ('inactive', 'min_cut', 'iqr_cut', 'new_cut')
+
+
+def _cut_reasons(totals):
+    """Вытащить отсечённые объёмы по причинам из набора totals (cleaning stats)."""
+    out = {}
+    for reason in _CUT_REASONS:
+        v = totals.get(reason, {}) or {}
+        out[reason] = {
+            'revenue': float(v.get('revenue', 0) or 0),
+            'profit': float(v.get('profit', 0) or 0),
+            'qty': float(v.get('qty', 0) or 0),
+            'orders': int(v.get('orders', 0) or 0),
+        }
+    return out
+
+
+def _kept_coverage(metrics, kept):
+    """Coverage (fulfilled/kept) — знаменатель = выручка, дошедшая до CP-SAT."""
+    kr = float(kept.get('revenue', 0) or 0)
+    kp = float(kept.get('profit', 0) or 0)
+    kq = float(kept.get('qty', 0) or 0)
+    ko = int(kept.get('orders', 0) or 0)
+    return {
+        'revenue': (metrics['revenue'] / kr * 100) if kr > 0 else 0,
+        'profit': (metrics['profit'] / kp * 100) if kp > 0 else 0,
+        'quantity': (metrics['quantity'] / kq * 100) if kq > 0 else 0,
+        'orders': (metrics['orders'] / ko * 100) if ko > 0 else 0,
+    }
+
+
+def _inject_cut_blocks(metrics, totals):
+    """Добавить в metrics kept-покрытие и блок отсечённых объёмов по причинам.
+
+    coverage_share переопределяется на знаменатель = kept (выручка, дошедшая до
+    CP-SAT), так что проценты на странице становятся ~95% при цели 95%.
+    """
+    kept = totals.get('kept', {}) or {}
+    metrics['kept_revenue'] = float(kept.get('revenue', 0) or 0)
+    metrics['kept_orders'] = int(kept.get('orders', 0) or 0)
+    if kept:
+        metrics['coverage_share_kept'] = _kept_coverage(metrics, kept)
+        metrics['coverage_share'] = metrics['coverage_share_kept']
+    metrics['cut_off'] = _cut_reasons(totals)
+
+
 def calculation_results_api(request, pk):
     """API: returns detailed calculation results with full metrics.
 
@@ -1058,6 +1105,11 @@ def calculation_results_api(request, pk):
 
     active_ids = set(SKU.objects.filter(id__in=src_ids, is_active=True, discontinued=False).values_list('id', flat=True))
     bl_map = dict(SKU.objects.filter(id__in=active_ids).values_list('id', 'business_line__name'))
+    # Отсечённые объёмы из статистической очистки (по BL и PG). Есть только у
+    # документов, посчитанных с очисткой (data_cleaning в result).
+    dc_stats = (task.result or {}).get('data_cleaning', {}).get('stats', {}) or {}
+    bl_totals = dc_stats.get('by_bl_totals', {}) or {}
+    pg_totals = dc_stats.get('by_pg_totals', {}) or {}
     bl_selected = {}
     for sid in active_ids:
         bln = bl_map.get(sid) or 'Без направления'
@@ -1133,6 +1185,7 @@ def calculation_results_api(request, pk):
                 1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name
             )
             _build_metrics(metrics)
+            _inject_cut_blocks(metrics, bl_totals.get(bl_name, {}))
             by_bl.append(metrics)
 
         # --- Per-product-group breakdown ---
@@ -1195,6 +1248,7 @@ def calculation_results_api(request, pk):
                 1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name
             )
             _build_metrics(metrics)
+            _inject_cut_blocks(metrics, pg_totals.get(pg_name, {}))
             by_pg.append(metrics)
 
     # Overall totals

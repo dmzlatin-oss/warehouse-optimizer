@@ -105,6 +105,30 @@
             </table>
         </div>
     </div>
+
+    <!-- Cut-off volumes: volumes excluded BEFORE CP-SAT, by reason -->
+    <div class="bg-white rounded-lg shadow overflow-hidden mb-4">
+        <div class="px-4 py-2 bg-gray-50 font-semibold text-sm cursor-pointer flex justify-between" onclick="toggleSection('cut')">
+            <span><i class="fas fa-chevron-down mr-2" id="cut-icon"></i>Отсечённые объёмы (до CP-SAT)</span>
+            <span id="cut-count" class="text-gray-400 text-xs"></span>
+        </div>
+        <div id="cut-table-container">
+            <p class="px-4 py-2 text-xs text-gray-500">Объёмы SKU, которые не дошли до CP-SAT и потому не участвовали в расчёте матрицы. Проценты считаются относительно выручки, дошедшей до CP-SAT (знаменатель = kept).</p>
+            <table class="w-full text-xs table-fixed">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-3 py-1.5 text-left" style="width:25%">Направление / Группа</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%"></th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Выручка</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Прибыль</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Кол-во</th>
+                        <th class="px-3 py-1.5 text-right" style="width:15%">Заказы</th>
+                    </tr>
+                </thead>
+                <tbody id="cut-table" class="divide-y divide-gray-100"></tbody>
+            </table>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -114,6 +138,25 @@ const fmt = v => v ? v.toLocaleString('ru-RU', {maximumFractionDigits: 0}) : '0'
 const fmtK = v => v ? (v >= 1000 ? (v / 1000).toLocaleString('ru-RU', {maximumFractionDigits: 1}) + 'k' : fmt(v)) : '0';
 const fmtPct = v => v ? v.toFixed(1) + '%' : '0%';
 const pctColor = (pct, target) => pct >= target ? 'text-green-600 font-bold' : 'text-red-600';
+const CUT_LABELS = {
+    inactive: 'Снят', min_cut: 'Мало продаж', iqr_cut: 'Сглаживание', new_cut: 'Новинка',
+};
+// Рендер ячейки отсечений: через дробь min_cut / iqr_cut, остальные причины
+// (inactive, new_cut) — отдельным мелким текстом, если ненулевые.
+function cutCell(cut) {
+    const min = cut.min_cut || {}, iqr = cut.iqr_cut || {};
+    const inactive = cut.inactive || {}, nw = cut.new_cut || {};
+    const has = o => o && (o.revenue || o.qty || o.orders);
+    const main = [];
+    if (has(min)) main.push(fmtK(min.revenue));
+    if (has(iqr)) main.push(fmtK(iqr.revenue));
+    const mainTxt = main.length ? main.join(' / ') : '—';
+    const extra = [];
+    if (has(inactive)) extra.push(`${CUT_LABELS.inactive} ${fmtK(inactive.revenue)}`);
+    if (has(nw)) extra.push(`${CUT_LABELS.new_cut} ${fmtK(nw.revenue)}`);
+    const extraTxt = extra.length ? `<div class="text-gray-400 text-[10px] leading-tight">${extra.join(', ')}</div>` : '';
+    return mainTxt + extraTxt;
+}
 
 function toggleSection(section) {
     const container = document.getElementById(`${section}-table-container`);
@@ -193,6 +236,34 @@ function loadResults() {
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmtK(pg.profit)}/${fmtK(pg.total_profit)} <span class="${pctColor(cs.profit || 0, target)}">${fmtPct(cs.profit || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%">${fmt(pg.quantity)}/${fmt(pg.total_quantity)} <span class="${pctColor(cs.quantity || 0, target)}">${fmtPct(cs.quantity || 0)}</span></td>
                     <td class="px-3 py-1.5 text-right" style="width:15%"></td>
+                </tr>`;
+            });
+
+            // Cut-off volumes (excluded before CP-SAT), by business line + product group.
+            const cutTable = document.getElementById('cut-table');
+            document.getElementById('cut-table').innerHTML = '';
+            const cutByBl = data.by_business_line.filter(b => b.cut_off && Object.values(b.cut_off).some(c => c && c.revenue));
+            const cutByPg = data.by_product_group.filter(p => p.cut_off && Object.values(p.cut_off).some(c => c && c.revenue));
+            document.getElementById('cut-count').textContent =
+                `${cutByBl.length} направлений / ${cutByPg.length} групп с отсечениями`;
+            cutByBl.forEach(bl => {
+                cutTable.innerHTML += `<tr class="hover:bg-gray-50">
+                    <td class="px-3 py-1.5 font-medium" style="width:25%">${bl.name}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%"></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(bl.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(bl.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(bl.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(bl.cut_off)}</td>
+                </tr>`;
+            });
+            cutByPg.forEach(pg => {
+                cutTable.innerHTML += `<tr class="hover:bg-gray-50">
+                    <td class="px-3 py-1.5 font-medium" style="width:25%">${pg.name}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%"></td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(pg.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(pg.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(pg.cut_off)}</td>
+                    <td class="px-3 py-1.5 text-right" style="width:15%">${cutCell(pg.cut_off)}</td>
                 </tr>`;
             });
         })

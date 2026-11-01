@@ -170,6 +170,7 @@ const ALL_COLUMNS = [
     { key: 'is_new', label: 'Новинка', sort: 'is_new', default: true },
     { key: 'selected', label: 'Матрица (кор.)', sort: 'selected', default: true, bool: true },
     { key: 'auto_selected', label: 'Матрица (исх.)', sort: 'auto_selected', default: true, bool: true },
+    { key: 'exclusion_reason', label: 'Причина исключения', sort: 'exclusion_reason', default: true },
     { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
     { key: 'local_demand_index', label: 'Локальный спрос', sort: 'local_demand_index', default: true },
     { key: 'abc_div', label: 'ABC', sort: 'abc_div', default: true },
@@ -624,6 +625,20 @@ function renderRow(r) {
         else if (c.key === 'allowed_shipment_in_boxes' || c.key === 'flagship_collection' ||
                  c.key === 'discontinued' || c.key === 'made_to_order' || c.key === 'is_active' ||
                  c.key === 'selected' || c.key === 'manually_corrected' || c.key === 'auto_selected') html += `<td class="px-2 py-1 text-center" ${tdAttr}>${chk(v)}</td>`;
+        else if (c.key === 'exclusion_reason') {
+            // Причина, по которой артикул НЕ вошёл в матрицу. Пусто = в матрице.
+            const REASON_LABELS = {
+                'inactive': 'Снят / не активный',
+                'min_cut': 'Мало продаж',
+                'new_cut': 'Новинка (не включена)',
+                'iqr_cut': 'Сглаживание (IQR)',
+                'not_selected': 'Не выбран оптимизатором',
+            };
+            const txt = v ? (REASON_LABELS[v] || v) : '';
+            html += txt
+                ? `<td class="px-2 py-1 whitespace-nowrap text-red-500" title="${txt}">${txt}</td>`
+                : `<td class="px-2 py-1 whitespace-nowrap text-gray-300">—</td>`;
+        }
         else if (c.key === 'core_significance') {
             // Same reading as the document table: the lowest matrix target at which
             // the article is still needed. Lower is more important, green to red. A

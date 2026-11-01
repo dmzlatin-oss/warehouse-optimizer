@@ -322,6 +322,7 @@ const ALL_COLUMNS = [
     { key: 'orders', label: 'Заказы', sort: 'orders', default: true },
     { key: 'clients', label: 'Клиенты', sort: 'clients', default: true },
     { key: 'comment', label: 'Комментарий', sort: null, default: true },
+    { key: 'exclusion_reason', label: 'Причина исключения', sort: 'exclusion_reason', default: true },
     { key: 'selected', label: 'Матрица', sort: 'selected', default: true },
     { key: 'auto_selected', label: 'Авто-матрица', sort: 'auto_selected', default: true },
     { key: 'core_significance', label: 'Значимость', sort: 'core_significance', default: true },
@@ -668,6 +669,21 @@ function renderRow(r) {
         } else if (c.key === 'comment') {
             const safeVal = (v || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-1 py-0.5"><input type="text" class="comment-input w-full border rounded px-1 py-0.5 text-xs text-gray-600" data-id="${r.id}" value="${safeVal}" placeholder="-"></td>`;
+        } else if (c.key === 'exclusion_reason') {
+            // Причина, по которой артикул НЕ вошёл в матрицу. Пусто = в матрице.
+            const REASON_LABELS = {
+                'inactive': 'Снят / не активный',
+                'min_cut': 'Мало продаж',
+                'new_cut': 'Новинка (не включена)',
+                'iqr_cut': 'Сглаживание (IQR)',
+                'not_selected': 'Не выбран оптимизатором',
+            };
+            const txt = v ? (REASON_LABELS[v] || v) : '';
+            if (txt) {
+                html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 whitespace-nowrap text-red-500" title="${txt}">${txt}</td>`;
+            } else {
+                html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 whitespace-nowrap text-gray-300">&#8212;</td>`;
+            }
         } else {
             html += `<td data-col="${c.key}" style="${widthStyle(c.key)}" class="px-2 py-1 whitespace-nowrap">${v || '-'}</td>`;
         }
