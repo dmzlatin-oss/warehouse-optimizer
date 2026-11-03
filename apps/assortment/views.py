@@ -1061,14 +1061,31 @@ def _kept_coverage(metrics, kept):
 def _inject_cut_blocks(metrics, totals):
     """Добавить в metrics kept-покрытие и блок отсечённых объёмов по причинам.
 
-    coverage_share переопределяется на знаменатель = kept (выручка, дошедшая до
-    CP-SAT), так что проценты на странице становятся ~95% при цели 95%.
+    coverage_share переопределяется на знаменатель = выручка, прошедшая
+    min_sales_count (kept + iqr_cut), т.е. все реализации артикулов, не
+    отсечённых по числу продаж. Это гарантирует fulfilled <= знаменатель
+    (иначе проценты превышали 100%), и проценты остаются близки к цели
+    CP-SAT (~95%).
     """
     kept = totals.get('kept', {}) or {}
+    iqr = totals.get('iqr_cut', {}) or {}
+    # Знаменатель = kept + iqr_cut (все прошедшие min_sales, до IQR).
+    denom = {
+        'revenue': float(kept.get('revenue', 0) or 0) + float(iqr.get('revenue', 0) or 0),
+        'profit': float(kept.get('profit', 0) or 0) + float(iqr.get('profit', 0) or 0),
+        'qty': float(kept.get('qty', 0) or 0) + float(iqr.get('qty', 0) or 0),
+        'orders': int(kept.get('orders', 0) or 0) + int(iqr.get('orders', 0) or 0),
+    }
     metrics['kept_revenue'] = float(kept.get('revenue', 0) or 0)
     metrics['kept_orders'] = int(kept.get('orders', 0) or 0)
-    if kept:
-        metrics['coverage_share_kept'] = _kept_coverage(metrics, kept)
+    metrics['kept_plus_iqr_revenue'] = denom['revenue']
+    if denom['revenue'] > 0:
+        metrics['coverage_share_kept'] = {
+            'revenue': (metrics['revenue'] / denom['revenue'] * 100) if denom['revenue'] > 0 else 0,
+            'profit': (metrics['profit'] / denom['profit'] * 100) if denom['profit'] > 0 else 0,
+            'quantity': (metrics['quantity'] / denom['qty'] * 100) if denom['qty'] > 0 else 0,
+            'orders': (metrics['orders'] / denom['orders'] * 100) if denom['orders'] > 0 else 0,
+        }
         metrics['coverage_share'] = metrics['coverage_share_kept']
     metrics['cut_off'] = _cut_reasons(totals)
 
