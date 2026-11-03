@@ -1124,6 +1124,15 @@ def calculation_results_api(request, pk):
         base_where_parts.append(f"s.channel IN ({placeholders})")
         base_params.extend(channels)
 
+    # Если есть kept_order_numbers (из очистки), фильтруем по ним,
+    # чтобы API считал покрытие по тем же заказам, что и CP-SAT.
+    dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
+    kept_order_numbers = set(dc_stats.get('kept_order_numbers', []) or [])
+    if kept_order_numbers:
+        placeholders = ','.join(['%s'] * len(kept_order_numbers))
+        base_where_parts.append(f"s.order_number IN ({placeholders})")
+        base_params.extend(sorted(kept_order_numbers))
+
     base_where_sql = " AND ".join(base_where_parts)
 
     # --- Per-business-line breakdown ---
@@ -1147,7 +1156,7 @@ def calculation_results_api(request, pk):
     dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
     bl_totals = dc_stats.get('by_bl_totals', {}) or {}
     pg_totals = dc_stats.get('by_pg_totals', {}) or {}
-    kept_order_numbers = set(dc_stats.get('kept_order_numbers', []) or [])
+    # kept_order_numbers уже определены выше (для фильтрации заказов)
     bl_selected = {}
     for sid in active_ids:
         bln = bl_map.get(sid) or 'Без направления'
