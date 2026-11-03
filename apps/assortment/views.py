@@ -1147,6 +1147,7 @@ def calculation_results_api(request, pk):
     dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
     bl_totals = dc_stats.get('by_bl_totals', {}) or {}
     pg_totals = dc_stats.get('by_pg_totals', {}) or {}
+    kept_order_numbers = set(dc_stats.get('kept_order_numbers', []) or [])
     bl_selected = {}
     for sid in active_ids:
         bln = bl_map.get(sid) or 'Без направления'

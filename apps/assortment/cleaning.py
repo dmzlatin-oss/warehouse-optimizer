@@ -267,6 +267,14 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
         'by_bl_totals': _finalize(bl_totals),
         'by_pg_totals': _finalize(pg_totals),
     }
+    # kept orders (distinct order_numbers, которые дошли до CP-SAT — без выбросов).
+    # Нужны API страницы результатов, чтобы считать покрытие по тем же заказам,
+    # что и CP-SAT, иначе проценты не совпадают с целевым показателем.
+    kept_order_numbers = set()
+    for bl, data in by_bl.items():
+        for row in data['impls']:
+            kept_order_numbers.add(row['order'])
+    stats['kept_order_numbers'] = sorted(kept_order_numbers)
     logger.info(
         'data cleaning: min_sales_count=%s excluded=%d, iqr_k=%s outliers=%d, '
         'impls=%d skus=%d',
