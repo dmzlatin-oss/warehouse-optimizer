@@ -1540,6 +1540,28 @@ def standards_calculation_api(request, task_id):
     if f_in_matrix_orig == 'yes': where_parts.append('ari.auto_selected = TRUE')
     elif f_in_matrix_orig == 'no': where_parts.append('ari.auto_selected = FALSE')
 
+    # Exclusion reason filter (mirrors ORM path above).
+    f_exclusion = request.GET.get('f_exclusion', '').strip()
+    if f_exclusion:
+        from apps.assortment.cleaning import (
+            REASON_INACTIVE, REASON_MIN, REASON_IQR, REASON_NEW, REASON_NOT_SELECTED,
+        )
+        reason_map = {
+            'В матрице': '',
+            'inactive': REASON_INACTIVE,
+            'min_cut': REASON_MIN,
+            'new_cut': REASON_NEW,
+            'iqr_cut': REASON_IQR,
+            'not_selected': REASON_NOT_SELECTED,
+        }
+        reason = reason_map.get(f_exclusion)
+        if reason is not None:
+            if reason == '':
+                where_parts.append("COALESCE(ari.exclusion_reason, '') = ''")
+            else:
+                where_parts.append('ari.exclusion_reason = %s')
+                params.append(reason)
+
     # --- Filters mirrored from the optimization (assortment) tab ---
     # Significance bands, matching the document table and its colours. NULL is kept
     # apart from the weak band: an unscored article is not a weak article.
@@ -1681,6 +1703,7 @@ def standards_calculation_api(request, task_id):
                std.lead_time_days, std.coverage_period_days, std.ss_method,
                std.allowed_shipment_in_boxes, std.standard_package_size, std.box_package_size,
                ari.selected, ari.auto_selected,
+               ari.exclusion_reason,
                ari.core_significance, ari.core_significance_base,
                ari.local_demand_index
         FROM storage_standards_assortmentstandard std
@@ -1744,6 +1767,8 @@ def standards_calculation_api(request, task_id):
                 'box_package_size': safe_float(row_dict['box_package_size']),
                 'selected': bool(row_dict['selected']),
                 'auto_selected': bool(row_dict['auto_selected']),
+                # Причина исключения из матрицы (пусто, если SKU в матрице).
+                'exclusion_reason': row_dict.get('exclusion_reason') or '',
                 # Core significance from the optimization run. NULL means the sweep
                 # never placed the article - a dash, not a weak one.
                 'core_significance': row_dict.get('core_significance'),
