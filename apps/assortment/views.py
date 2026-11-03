@@ -1365,7 +1365,7 @@ DEFAULT_EXPORT_COLUMNS = [
     'sku__unit_of_measure', 'sku__business_line__name', 'sku__product_group__name',
     'sku__series', 'sku__collection', 'sku__size', 'sku__colour', 'sku__surface_type',
     'sku__price_segment', 'is_new', 'sku__flagship', 'abc_comp', 'orders', 'clients',
-    'comment', 'selected', 'auto_selected', 'abc_div', 'demand_type', 'adi', 'cv2',
+    'comment', 'selected', 'auto_selected', 'exclusion_reason', 'abc_div', 'demand_type', 'adi', 'cv2',
     'forecast_model', 'mape', 'forecast_m1', 'forecast_m2', 'forecast_m3',
     'safety_stock', 'reorder_point', 'max_stock',
     'core_significance', 'local_demand_index',
