@@ -1519,7 +1519,7 @@ def task_export_download(request, pk):
                     if obj is None:
                         break
                 value = str(obj) if obj is not None else ''
-            elif col_key in ('core_significance', 'local_demand_index', 'selected', 'auto_selected'):
+            elif col_key in ('core_significance', 'local_demand_index', 'selected', 'auto_selected', 'exclusion_reason'):
                 value = getattr(ri, col_key, None)
                 if value is None:
                     value = ''
