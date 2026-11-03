@@ -1059,34 +1059,35 @@ def _kept_coverage(metrics, kept):
 
 
 def _inject_cut_blocks(metrics, totals):
-    """Добавить в metrics kept-покрытие и блок отсечённых объёмов по причинам.
+    """Добавить в metrics очищенные покрытия (row 2) и блок отсечённых объёмов.
 
-    coverage_share переопределяется на знаменатель = выручка, прошедшая
-    min_sales_count (kept + iqr_cut), т.е. все реализации артикулов, не
-    отсечённых по числу продаж. Это гарантирует fulfilled <= знаменатель
-    (иначе проценты превышали 100%), и проценты остаются близки к цели
-    CP-SAT (~95%).
+    Row 1 (исходный) — coverage_share остаётся как есть (fulfilled / все
+    продажи активного ассортимента). Row 2 (очищенные продажи) —
+    coverage_share_cleaned = fulfilled / (kept + iqr_cut), знаменатель =
+    выручка, прошедшая min_sales_count. Это даёт процент, близкий к
+    целевому CP-SAT.
     """
     kept = totals.get('kept', {}) or {}
     iqr = totals.get('iqr_cut', {}) or {}
-    # Знаменатель = kept + iqr_cut (все прошедшие min_sales, до IQR).
+    # Знаменатель row 2 = kept + iqr_cut (все прошедшие min_sales, до IQR).
     denom = {
         'revenue': float(kept.get('revenue', 0) or 0) + float(iqr.get('revenue', 0) or 0),
         'profit': float(kept.get('profit', 0) or 0) + float(iqr.get('profit', 0) or 0),
         'qty': float(kept.get('qty', 0) or 0) + float(iqr.get('qty', 0) or 0),
         'orders': int(kept.get('orders', 0) or 0) + int(iqr.get('orders', 0) or 0),
     }
-    metrics['kept_revenue'] = float(kept.get('revenue', 0) or 0)
+    metrics['kept_revenue'] = float(kept.get('revenue', 0) or 0)  # kept (без выбросов) revenue
     metrics['kept_orders'] = int(kept.get('orders', 0) or 0)
     metrics['kept_plus_iqr_revenue'] = denom['revenue']
-    if denom['revenue'] > 0:
-        metrics['coverage_share_kept'] = {
-            'revenue': (metrics['revenue'] / denom['revenue'] * 100) if denom['revenue'] > 0 else 0,
-            'profit': (metrics['profit'] / denom['profit'] * 100) if denom['profit'] > 0 else 0,
-            'quantity': (metrics['quantity'] / denom['qty'] * 100) if denom['qty'] > 0 else 0,
-            'orders': (metrics['orders'] / denom['orders'] * 100) if denom['orders'] > 0 else 0,
-        }
-        metrics['coverage_share'] = metrics['coverage_share_kept']
+    metrics['cleaned_totals'] = {
+        'revenue': denom['revenue'],
+        'profit': denom['profit'],
+        'quantity': denom['qty'],
+        'orders': denom['orders'],
+    }
+    # coverage_share (row 1) НЕ перезаписываем — остаётся fulfilled / все продажи.
+    # Row 2 (очищенные продажи) берётся из metrics.kept (SQL-запрос по kept orders+SKUs).
+    # coverage_share (row 1) НЕ перезаписываем — остаётся fulfilled / все продажи.
     metrics['cut_off'] = _cut_reasons(totals)
 
 
@@ -1109,6 +1110,7 @@ def calculation_results_api(request, pk):
     from apps.nomenclature.models import SKU
 
     # --- Common WHERE clause (without BL/PG JOINs) ---
+    # Базовые фильтры (без kept) — для расчёта "все продажи активного ассортимента".
     base_where_parts = ["w.division = %s", "sku.is_active = TRUE", "sku.discontinued = FALSE"]
     base_params = [task.division]
     if date_from:
@@ -1117,52 +1119,62 @@ def calculation_results_api(request, pk):
     if date_to:
         base_where_parts.append("s.date <= %s")
         base_params.append(str(date_to))
-
     channels = params.get('channels')
     if channels:
         placeholders = ','.join(['%s'] * len(channels))
         base_where_parts.append(f"s.channel IN ({placeholders})")
         base_params.extend(channels)
+    # Исключаем новинки, если в настройках они не учитываются.
+    include_new = params.get('include_new', True)
+    new_products = set(task.result.get('new_products', []) or []) if (task.result or {}) else set()
+    if not include_new and new_products:
+        placeholders = ','.join(['%s'] * len(new_products))
+        base_where_parts.append(f"sku.id NOT IN ({placeholders})")
+        base_params.extend(sorted(new_products))
+    base_where_sql = " AND ".join(base_where_parts)
+    base_params_all = list(base_params)
 
-    # Если есть kept_order_numbers (из очистки), фильтруем по ним,
-    # чтобы API считал покрытие по тем же заказам, что и CP-SAT.
+    # Фильтр kept (очищенные продажи) — отдельный WHERE.
     dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
     kept_order_numbers = set(dc_stats.get('kept_order_numbers', []) or [])
+    from .cleaning import REASON_INACTIVE, REASON_MIN, REASON_NEW
+    kept_sku_ids = set()
+    for ri in AssortmentResultItem.objects.filter(task=task):
+        reason = ri.exclusion_reason or ''
+        if reason not in (REASON_INACTIVE, REASON_MIN, REASON_NEW):
+            kept_sku_ids.add(ri.sku_id)
     if kept_order_numbers:
-        placeholders = ','.join(['%s'] * len(kept_order_numbers))
-        base_where_parts.append(f"s.order_number IN ({placeholders})")
-        base_params.extend(sorted(kept_order_numbers))
-
-    base_where_sql = " AND ".join(base_where_parts)
+        kept_where_parts = list(base_where_parts) + ["s.order_number IN (%s)" % ",".join(["%s"] * len(kept_order_numbers))]
+        kept_params = list(base_params) + sorted(kept_order_numbers)
+    else:
+        kept_where_parts = list(base_where_parts)
+        kept_params = list(base_params)
+    if kept_sku_ids:
+        placeholders = ','.join(['%s'] * len(kept_sku_ids))
+        kept_where_parts.append("sku.id IN (%s)" % placeholders)
+        kept_params.extend(sorted(kept_sku_ids))
+    kept_where_sql = " AND ".join(kept_where_parts)
 
     # --- Per-business-line breakdown ---
-    # mode: 'corrected' (default) = matrix with user corrections (selected);
-    #       'auto' = purely automatic matrix (auto_selected)
     mode = (request.GET.get('mode') or 'corrected').strip().lower()
     use_auto = (mode == 'auto')
 
     if use_auto:
-        # Auto matrix comes from AssortmentResultItem.auto_selected
         src_ids = set(AssortmentResultItem.objects.filter(task=task, auto_selected=True).values_list('sku_id', flat=True))
     else:
-        # Corrected matrix comes from AssortmentResultItem.selected (with user corrections)
         src_ids = set(AssortmentResultItem.objects.filter(task=task, selected=True).values_list('sku_id', flat=True))
 
     active_ids = set(SKU.objects.filter(id__in=src_ids, is_active=True, discontinued=False).values_list('id', flat=True))
     bl_map = dict(SKU.objects.filter(id__in=active_ids).values_list('id', 'business_line__name'))
-    # Отсечённые объёмы из статистической очистки (по BL и PG). data_cleaning —
-    # это сам stats dict (cleaning_stats), by_bl_totals/by_pg_totals на верхнем
-    # уровне. Есть только у документов, посчитанных с очисткой.
-    dc_stats = (task.result or {}).get('data_cleaning', {}) or {}
-    bl_totals = dc_stats.get('by_bl_totals', {}) or {}
-    pg_totals = dc_stats.get('by_pg_totals', {}) or {}
-    # kept_order_numbers уже определены выше (для фильтрации заказов)
     bl_selected = {}
     for sid in active_ids:
         bln = bl_map.get(sid) or 'Без направления'
         bl_selected.setdefault(bln, set()).add(sid)
     fallback_to_global = not bl_selected
     global_active = set(active_ids)
+
+    bl_totals = dc_stats.get('by_bl_totals', {}) or {}
+    pg_totals = dc_stats.get('by_pg_totals', {}) or {}
 
     # --- Active-assortment counts taken FROM THE DOCUMENT (a snapshot), not from
     # the nomenclature. SKU.is_active changes over time, so reading it live would
@@ -1223,16 +1235,35 @@ def calculation_results_api(request, pk):
             bl_where = base_where_sql + " AND COALESCE(bl.name, 'Без направления') = %s"
             bl_params = base_params + [bl_name]
 
-            metrics = _run_bl_sql(cursor, bl_where, bl_params, selected_sql, extra_join=bl_join)
+            metrics_all = _run_bl_sql(cursor, bl_where, bl_params, selected_sql, extra_join=bl_join)
+            metrics_all['name'] = bl_name
+            metrics_all['sku_count'] = len(bl_sel)
+            metrics_all['total_sku_count'] = total_sku_by_bl.get(bl_name, 0)
+            metrics_all['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name)
+            _build_metrics(metrics_all)
+            _inject_cut_blocks(metrics_all, bl_totals.get(bl_name, {}))
+
+            # Очищенные продажи (kept)
+            kept_bl_where = kept_where_sql + " AND COALESCE(bl.name, 'Без направления') = %s"
+            kept_bl_params = kept_params + [bl_name]
+            metrics_kept = _run_bl_sql(cursor, kept_bl_where, kept_bl_params, selected_sql, extra_join=bl_join)
+            metrics_kept['name'] = bl_name
+            metrics_kept['sku_count'] = len(bl_sel)
+            metrics_kept['total_sku_count'] = total_sku_by_bl.get(bl_name, 0)
+            metrics_kept['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name)
+            _build_metrics(metrics_kept)
+
+            metrics_all['cut_off'] = metrics_all.get('cut_off') or _cut_reasons(bl_totals.get(bl_name, {}))
+            metrics_kept['cut_off'] = _cut_reasons(bl_totals.get(bl_name, {}))
+
+            metrics = metrics_all  # обратная совместимость
+            metrics['kept'] = metrics_kept
             metrics['name'] = bl_name
             metrics['sku_count'] = len(bl_sel)
             metrics['total_sku_count'] = total_sku_by_bl.get(bl_name, 0)
-            # Active assortment of the DOCUMENT (snapshot), for this business line.
-            metrics['active_sku_count'] = sum(
-                1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name
-            )
-            _build_metrics(metrics)
+            metrics['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_bl.get(sid) == bl_name)
             _inject_cut_blocks(metrics, bl_totals.get(bl_name, {}))
+
             by_bl.append(metrics)
 
         # --- Per-product-group breakdown ---
@@ -1286,16 +1317,31 @@ def calculation_results_api(request, pk):
             pg_where = base_where_sql + " AND COALESCE(pg.name, 'Без группы') = %s"
             pg_params = base_params + [pg_name]
 
-            metrics = _run_bl_sql(cursor, pg_where, pg_params, selected_sql, extra_join=pg_join)
+            metrics_all = _run_bl_sql(cursor, pg_where, pg_params, selected_sql, extra_join=pg_join)
+            metrics_all['name'] = pg_name
+            metrics_all['sku_count'] = len(pg_sel)
+            metrics_all['total_sku_count'] = total_sku_by_pg.get(pg_name, 0)
+            metrics_all['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name)
+            _build_metrics(metrics_all)
+            _inject_cut_blocks(metrics_all, pg_totals.get(pg_name, {}))
+
+            kept_pg_where = kept_where_sql + " AND COALESCE(pg.name, 'Без группы') = %s"
+            kept_pg_params = kept_params + [pg_name]
+            metrics_kept = _run_bl_sql(cursor, kept_pg_where, kept_pg_params, selected_sql, extra_join=pg_join)
+            metrics_kept['name'] = pg_name
+            metrics_kept['sku_count'] = len(pg_sel)
+            metrics_kept['total_sku_count'] = total_sku_by_pg.get(pg_name, 0)
+            metrics_kept['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name)
+            _build_metrics(metrics_kept)
+
+            metrics = metrics_all
+            metrics['kept'] = metrics_kept
             metrics['name'] = pg_name
             metrics['sku_count'] = len(pg_sel)
             metrics['total_sku_count'] = total_sku_by_pg.get(pg_name, 0)
-            # Active assortment of the DOCUMENT (snapshot), for this product group.
-            metrics['active_sku_count'] = sum(
-                1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name
-            )
-            _build_metrics(metrics)
+            metrics['active_sku_count'] = sum(1 for sid in doc_active_ids if doc_active_pg.get(sid) == pg_name)
             _inject_cut_blocks(metrics, pg_totals.get(pg_name, {}))
+
             by_pg.append(metrics)
 
     # Overall totals
