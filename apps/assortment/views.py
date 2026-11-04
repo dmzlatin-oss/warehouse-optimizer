@@ -922,60 +922,19 @@ def calculation_results(request):
     return render(request, 'assortment/calculation_results.html', {'tasks': tasks})
 
 
-def _run_bl_sql(cursor, where_sql, params_sql, selected_sql):
-    """Run per-BL or per-PG SQL query with a specific selected_sql filter."""
-    sql = f"""
-        WITH order_data AS (
-            SELECT s.order_number,
-                   SUM(s.revenue) as revenue,
-                   SUM(s.gross_profit) as profit,
-                   SUM(s.quantity) as quantity,
-                   CASE WHEN COUNT(DISTINCT s.sku_id) = COUNT(DISTINCT CASE WHEN s.sku_id IN ({selected_sql}) THEN s.sku_id END)
-                        THEN 1 ELSE 0 END as is_fulfilled
-            FROM sales_saleshistory s
-            JOIN warehouses_warehouse w ON s.warehouse_id = w.id
-            JOIN nomenclature_sku sku ON s.sku_id = sku.id
-            WHERE {where_sql}
-            GROUP BY s.order_number
-        )
-        SELECT
-               SUM(CASE WHEN is_fulfilled = 1 THEN revenue ELSE 0 END) as fulfilled_revenue,
-               SUM(revenue) as total_revenue,
-               SUM(CASE WHEN is_fulfilled = 1 THEN profit ELSE 0 END) as fulfilled_profit,
-               SUM(profit) as total_profit,
-               SUM(CASE WHEN is_fulfilled = 1 THEN quantity ELSE 0 END) as fulfilled_quantity,
-               SUM(quantity) as total_quantity,
-               SUM(CASE WHEN is_fulfilled = 1 THEN 1 ELSE 0 END) as fulfilled_orders,
-               COUNT(*) as total_orders
-        FROM order_data
+def _run_bl_sql(cursor, where_sql, params_sql, selected_sql, extra_join="", exclude_pairs=None):
+    """Run SQL query with a specific selected_sql filter and optional extra JOINs.
+
+    exclude_pairs: set of (order_number, sku_id) tuples to exclude from the
+    aggregation (e.g. outlier implementations removed by IQR smoothing).
     """
-    cursor.execute(sql, params_sql)
-    row = cursor.fetchone()
-    return {
-        'revenue': float(row[0] or 0),
-        'total_revenue': float(row[1] or 0),
-        'profit': float(row[2] or 0),
-        'total_profit': float(row[3] or 0),
-        'quantity': float(row[4] or 0),
-        'total_quantity': float(row[5] or 0),
-        'orders': int(row[6] or 0),
-        'total_orders': int(row[7] or 0),
-    }
+    # Build exclude filter BEFORE the f-string (f-string evaluates at creation time).
+    exclude_filter = ""
+    if exclude_pairs:
+        pairs = list(exclude_pairs)
+        placeholders = ",".join(["'%s:%s'" % (str(o), str(sk)) for o, sk in pairs])
+        exclude_filter = " AND (CAST(s.order_number AS TEXT) || ':' || CAST(s.sku_id AS TEXT)) NOT IN (" + placeholders + ")"
 
-
-def _build_metrics(result_dict):
-    """Add per-metric coverage_share to a result dict."""
-    r = result_dict
-    result_dict['coverage_share'] = {
-        'revenue': (r['revenue'] / r['total_revenue'] * 100) if r['total_revenue'] > 0 else 0,
-        'profit': (r['profit'] / r['total_profit'] * 100) if r['total_profit'] > 0 else 0,
-        'quantity': (r['quantity'] / r['total_quantity'] * 100) if r['total_quantity'] > 0 else 0,
-        'orders': (r['orders'] / r['total_orders'] * 100) if r['total_orders'] > 0 else 0,
-    }
-
-
-def _run_bl_sql(cursor, where_sql, params_sql, selected_sql, extra_join=""):
-    """Run SQL query with a specific selected_sql filter and optional extra JOINs."""
     sql = f"""
         WITH order_data AS (
             SELECT s.order_number,
@@ -988,7 +947,7 @@ def _run_bl_sql(cursor, where_sql, params_sql, selected_sql, extra_join=""):
             JOIN warehouses_warehouse w ON s.warehouse_id = w.id
             JOIN nomenclature_sku sku ON s.sku_id = sku.id
             {extra_join}
-            WHERE {where_sql}
+            WHERE {where_sql}{exclude_filter}
             GROUP BY s.order_number
         )
         SELECT
@@ -1014,7 +973,6 @@ def _run_bl_sql(cursor, where_sql, params_sql, selected_sql, extra_join=""):
         'orders': int(row[6] or 0),
         'total_orders': int(row[7] or 0),
     }
-
 
 def _build_metrics(result_dict):
     """Add per-metric coverage_share to a result dict."""
@@ -1153,6 +1111,11 @@ def calculation_results_api(request, pk):
         placeholders = ','.join(['%s'] * len(kept_sku_ids))
         kept_where_parts.append("sku.id IN (%s)" % placeholders)
         kept_params.extend(sorted(kept_sku_ids))
+    # Исключить выбросные реализации (outlier_keys) из kept-выборки.
+    outlier_keys = dc_stats.get('outlier_keys', []) or []
+    # outlier_keys = [(bl, order, sku), ...]. Для SQL-фильтрации используем
+    # только (order, sku), т.к. BL уже отфильтрован в where_sql.
+    _outlier_set = set((str(k[1]), str(k[2])) for k in outlier_keys)
     kept_where_sql = " AND ".join(kept_where_parts)
 
     # --- Per-business-line breakdown ---
@@ -1246,7 +1209,7 @@ def calculation_results_api(request, pk):
             # Очищенные продажи (kept)
             kept_bl_where = kept_where_sql + " AND COALESCE(bl.name, 'Без направления') = %s"
             kept_bl_params = kept_params + [bl_name]
-            metrics_kept = _run_bl_sql(cursor, kept_bl_where, kept_bl_params, selected_sql, extra_join=bl_join)
+            metrics_kept = _run_bl_sql(cursor, kept_bl_where, kept_bl_params, selected_sql, extra_join=bl_join, exclude_pairs=_outlier_set)
             metrics_kept['name'] = bl_name
             metrics_kept['sku_count'] = len(bl_sel)
             metrics_kept['total_sku_count'] = total_sku_by_bl.get(bl_name, 0)
@@ -1327,7 +1290,7 @@ def calculation_results_api(request, pk):
 
             kept_pg_where = kept_where_sql + " AND COALESCE(pg.name, 'Без группы') = %s"
             kept_pg_params = kept_params + [pg_name]
-            metrics_kept = _run_bl_sql(cursor, kept_pg_where, kept_pg_params, selected_sql, extra_join=pg_join)
+            metrics_kept = _run_bl_sql(cursor, kept_pg_where, kept_pg_params, selected_sql, extra_join=pg_join, exclude_pairs=_outlier_set)
             metrics_kept['name'] = pg_name
             metrics_kept['sku_count'] = len(pg_sel)
             metrics_kept['total_sku_count'] = total_sku_by_pg.get(pg_name, 0)
