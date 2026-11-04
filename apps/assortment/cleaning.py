@@ -260,6 +260,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
     stats = {
         'min_sales_excluded': min_excluded,
         'outliers_removed': len(outlier_keys),
+        'outlier_keys': sorted([list(k) for k in outlier_keys]),
         'implementations': sum(len(v['impls']) for v in by_bl.values()),
         'skus': sum(len(v['skus']) for v in by_bl.values()),
         'min_sales_count': eff_min,
