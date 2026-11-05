@@ -985,7 +985,7 @@ def _build_metrics(result_dict):
     }
 
 
-_CUT_REASONS = ('inactive', 'min_cut', 'iqr_cut', 'new_cut')
+_CUT_REASONS = ('inactive', 'min_cut', 'iqr_cut_kept', 'iqr_cut_excluded', 'new_cut', 'iqr_cut')
 
 
 def _cut_reasons(totals):
@@ -1026,7 +1026,11 @@ def _inject_cut_blocks(metrics, totals):
     целевому CP-SAT.
     """
     kept = totals.get('kept', {}) or {}
-    iqr = totals.get('iqr_cut', {}) or {}
+    iqr = {}
+    for _k in ('iqr_cut_kept', 'iqr_cut_excluded', 'iqr_cut'):
+        _v = totals.get(_k, {}) or {}
+        for _m in ('revenue', 'profit', 'qty', 'orders'):
+            iqr[_m] = (iqr.get(_m, 0) or 0) + (_v.get(_m, 0) or 0)
     # Знаменатель row 2 = kept + iqr_cut (все прошедшие min_sales, до IQR).
     denom = {
         'revenue': float(kept.get('revenue', 0) or 0) + float(iqr.get('revenue', 0) or 0),

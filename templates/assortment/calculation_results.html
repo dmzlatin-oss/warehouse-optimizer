@@ -164,13 +164,15 @@ const pctColor = (pct, target) => pct >= target ? 'text-green-600 font-bold' : '
 // Рендер ячейки отсечений: по метрике (revenue/profit/qty/orders) — отдельные
 // значения для каждой причины отсечения, с подписями.
 const CUT_LABELS = {
-    inactive: 'Не акт. ассорт.', min_cut: 'Мало продаж', iqr_cut: 'Сглаживание', new_cut: 'Новинка',
+    inactive: 'Не акт. ассорт.', min_cut: 'Мало продаж',
+    iqr_cut_kept: 'Сглаживание (в матрице)', iqr_cut_excluded: 'Сглаживание (не в матрице)',
+    iqr_cut: 'Сглаживание', new_cut: 'Новинка',
 };
 const CUT_METRIC_KEY = {revenue: 'revenue', profit: 'profit', quantity: 'qty', orders: 'orders'};
 function cutCell(cut, metric) {
     const k = CUT_METRIC_KEY[metric] || metric;
     const parts = [];
-    for (const reason of ['inactive', 'min_cut', 'iqr_cut', 'new_cut']) {
+    for (const reason of ['inactive', 'min_cut', 'iqr_cut_kept', 'iqr_cut_excluded', 'iqr_cut', 'new_cut']) {
         const o = cut[reason] || {};
         const v = o[k];
         if (v) parts.push(`${CUT_LABELS[reason]} ${fmtK(v)}`);

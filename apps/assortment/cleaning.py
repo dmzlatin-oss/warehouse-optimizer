@@ -102,7 +102,8 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
             'min_sales_excluded', 'outliers_removed', 'implementations',
             'skus', 'min_sales_count', 'iqr_k',
             'by_bl_totals': {bl: {'kept': {...}, 'inactive': {...},
-                                  'min_cut': {...}, 'iqr_cut': {...}, 'new_cut': {...}}},
+                                  'min_cut': {...}, 'iqr_cut_kept': {...},
+                                  'iqr_cut_excluded': {...}, 'new_cut': {...}}},
         }
     """
     min_count = float(min_sales_count or 0)
@@ -205,7 +206,7 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
     # 6. Подсчитать отсечённые объёмы по причинам, сгруппированные по BL и PG.
     #    orders — число DISTINCT заказов (не реализаций), чтобы метрика "заказы"
     #    совпадала по смыслу с покрытием (distinct order_number).
-    _cats = ('kept', 'inactive', 'min_cut', 'iqr_cut', 'new_cut')
+    _cats = ('kept', 'inactive', 'min_cut', 'iqr_cut_kept', 'iqr_cut_excluded', 'new_cut')
 
     def _new_totals():
         return {cat: {**_blank_totals(), 'orders': set()} for cat in _cats}
@@ -227,14 +228,17 @@ def clean_for_optimization(sales, min_sales_count, iqr_k, include_new=True,
                 tgt['profit'] += row['profit']
                 tgt['qty'] += row['qty']
                 tgt['orders'].add(row['order'])
-    # iqr_cut (объём) — выбросные реализации (outlier_keys). Это объём, отсечённый
-    # сглаживанием. SKU с выбросами остаются в матрице (причина None), но их
-    # разовые крупные отгрузки не доходят до CP-SAT.
+    # iqr_cut (объём) — выбросные реализации (outlier_keys). Разбиваем на
+    # две категории: артикул попал в матрицу (reason is None) vs не попал
+    # (inactive / min_cut / new_cut). SKU с выбросами остаются в матрице
+    # (причина None), но их разовые крупные отгрузки не доходят до CP-SAT.
     for key in outlier_keys:
         bl, order, sku = key
         agg = impl[key]
         pg = sku_pg_names.get(sku, 'Без группы')
-        for tgt in (bl_totals[bl]['iqr_cut'], pg_totals[pg]['iqr_cut']):
+        reason = reasons.get(sku)
+        cat = 'iqr_cut_kept' if reason is None else 'iqr_cut_excluded'
+        for tgt in (bl_totals[bl][cat], pg_totals[pg][cat]):
             tgt['revenue'] += agg['revenue']
             tgt['profit'] += agg['profit']
             tgt['qty'] += agg['qty']
