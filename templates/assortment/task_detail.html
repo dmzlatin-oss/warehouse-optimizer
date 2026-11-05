@@ -217,20 +217,46 @@ function markDirty() { setDirty(true); }
 // corrections would appear to be lost. This keeps them visible across filtering
 // within the open tab (no server save needed).
 function applyPending() {
-    document.querySelectorAll('.sku-toggle').forEach(cb => {
-        const id = cb.dataset.id;
-        if (pendingToggle.has(id)) {
-            const want = pendingToggle.get(id) === '1';
-            cb.checked = want;
-            const autoVal = cb.dataset.auto === '1';
-            cb.classList.toggle('changed', want !== autoVal);
-        }
+    // Обычный случай: несохранённых правок нет -> O(1). Иначе обходим (маленькие)
+    // pending-мапы и ищем ввод строки, вместо сканирования всех загруженных строк.
+    if (!pendingToggle.size && !pendingComment.size) return;
+    pendingToggle.forEach((sel, id) => {
+        const cb = document.querySelector(`.sku-toggle[data-id="${CSS.escape(id)}"]`);
+        if (!cb) return;
+        const want = sel === '1';
+        cb.checked = want;
+        const autoVal = cb.dataset.auto === '1';
+        cb.classList.toggle('changed', want !== autoVal);
     });
-    document.querySelectorAll('.comment-input').forEach(inp => {
-        const id = inp.dataset.id;
-        if (pendingComment.has(id)) inp.value = pendingComment.get(id);
+    pendingComment.forEach((txt, id) => {
+        const inp = document.querySelector(`.comment-input[data-id="${CSS.escape(id)}"]`);
+        if (inp) inp.value = txt;
     });
 }
+
+// Делегированные обработчики строк: вешаются ОДИН раз на tbody. Строки
+// добавляются бесконечной прокруткой и двигаются при перетаскивании колонок —
+// с делегированием оба действия бесплатны и никакой обработчик не теряется.
+(function bindRowHandlers() {
+    const tbody = document.getElementById('sku-rows');
+    if (!tbody) return;
+    tbody.addEventListener('change', e => {
+        const cb = e.target;
+        if (!cb.classList || !cb.classList.contains('sku-toggle')) return;
+        const isChanged = cb.checked !== (cb.dataset.auto === '1');
+        cb.classList.toggle('changed', isChanged);
+        pendingToggle.set(cb.dataset.id, cb.checked ? '1' : '0');
+        markDirty();
+    });
+    const captureComment = e => {
+        const inp = e.target;
+        if (!inp.classList || !inp.classList.contains('comment-input')) return;
+        pendingComment.set(inp.dataset.id, inp.value);
+        markDirty();
+    };
+    tbody.addEventListener('input', captureComment);
+    tbody.addEventListener('blur', captureComment, true);  // blur не всплывает -> capture
+})();
 
 function saveCorrections() {
     const items = [];
@@ -294,7 +320,6 @@ document.addEventListener('click', function(e) {
 });
 
 let currentPage = 1, totalPages = 1, loading = false;
-let loadedRows = [];
 let currentSort = 'abc_div', currentOrder = 'asc';
 // Horizontal scroll position to restore after a table re-render (sort/filter
 // wipes the tbody, which collapses the wide table and resets scrollLeft to 0).
@@ -437,7 +462,7 @@ function attachHeaderDnD() {
             const to = columnOrder.indexOf(targetKey);
             columnOrder.splice(from, 1);
             columnOrder.splice(to, 0, dragSrcKey);
-            buildHeader(); rebuildRowsFromCache(); saveSettings();
+            buildHeader(); reorderRowCells(); saveSettings();
         });
     });
 }
@@ -447,22 +472,35 @@ function attachResize() {
         rz.addEventListener('mousedown', e => {
             e.preventDefault(); e.stopPropagation();
             const th = rz.closest('th');
+            const key = th.dataset.key;
             const startX = e.clientX;
             const startW = th.offsetWidth;
             th.draggable = false;
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
+            // Ячейки колонки кэшируются ОДИН раз на жест, запись стилей
+            // пачкой раз в кадр — прежний querySelectorAll по всей таблице
+            // на КАЖДОЕ движение мыши вешал страницу при тяге края колонки.
+            const cells = Array.from(document.querySelectorAll(`td[data-col="${key}"]`));
+            let pendingW = null, rafId = 0;
+            function applyW() {
+                rafId = 0;
+                const nw = pendingW;
+                th.style.width = nw + 'px'; th.style.minWidth = nw + 'px'; th.style.maxWidth = nw + 'px';
+                for (const td of cells) {
+                    td.style.width = nw + 'px'; td.style.minWidth = nw + 'px'; td.style.maxWidth = nw + 'px';
+                }
+            }
             function mm(ev) {
                 const nw = Math.max(40, startW + (ev.clientX - startX));
-                columnWidths[th.dataset.key] = nw;
-                th.style.width = nw + 'px'; th.style.minWidth = nw + 'px'; th.style.maxWidth = nw + 'px';
-                document.querySelectorAll(`td[data-col="${th.dataset.key}"]`).forEach(td => {
-                    td.style.width = nw + 'px'; td.style.minWidth = nw + 'px'; td.style.maxWidth = nw + 'px';
-                });
+                columnWidths[key] = nw;
+                pendingW = nw;
+                if (!rafId) rafId = requestAnimationFrame(applyW);
             }
             function mu() {
                 document.removeEventListener('mousemove', mm);
                 document.removeEventListener('mouseup', mu);
+                if (rafId) { cancelAnimationFrame(rafId); applyW(); }
                 th.draggable = true;
                 document.body.style.cursor = ''; document.body.style.userSelect = '';
                 saveSettings();
@@ -709,8 +747,7 @@ function loadPage() {
         .then(data => {
             try {
                 totalPages = data.pages;
-                loadedRows = data.rows;
-                const tbody = document.getElementById('sku-rows');
+                    const tbody = document.getElementById('sku-rows');
                 data.rows.forEach(r => {
                     try { tbody.insertAdjacentHTML('beforeend', renderRow(r)); }
                     catch (e) { console.error('renderRow failed for row', r, e); }
@@ -723,28 +760,9 @@ function loadPage() {
                 // collapsed the wide table and reset scrollLeft to 0).
                 const tc = document.getElementById('table-container');
                 if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }
-                // Toggle handlers — only mark local change (saved via "Сохранить" button)
-                document.querySelectorAll('.sku-toggle').forEach(cb => {
-                    cb.onchange = function() {
-                        const autoVal = this.dataset.auto === '1';
-                        const nowChecked = this.checked;
-                        const isChanged = nowChecked !== autoVal;
-                        this.classList.toggle('changed', isChanged);
-                        pendingToggle.set(this.dataset.id, nowChecked ? '1' : '0');
-                        markDirty();
-                    };
-                });
-                document.querySelectorAll('.comment-input').forEach(inp => {
-                    inp.addEventListener('input', function() {
-                        pendingComment.set(this.dataset.id, this.value);
-                        markDirty();
-                    });
-                    // keep blur as a fallback (e.g. paste without input event)
-                    inp.addEventListener('blur', function() {
-                        pendingComment.set(this.dataset.id, this.value);
-                        markDirty();
-                    });
-                });
+                // Обработчики toggle/comment делегированы с #sku-rows (вешаются
+                // один раз при старте) — подгрузка страницы больше не перевешивает
+                // их на каждую строку таблицы.
                 // Re-apply unsaved corrections onto freshly rendered rows so they
                 // survive a filter/search (which wipes the table DOM via resetAndLoad).
                 applyPending();
@@ -763,37 +781,31 @@ function resetAndLoad() {
     loadPage();
 }
 
-function rebuildRowsFromCache() {
-    // При перетаскивании колонок данные не меняются — перерисовываем
-    // уже загруженные строки без запроса к API (720 мс → 0 мс).
-    const tbody = document.getElementById('sku-rows');
-    tbody.innerHTML = '';
-    loadedRows.forEach(r => {
-        try { tbody.insertAdjacentHTML('beforeend', renderRow(r)); }
-        catch (e) { console.error('renderRow failed', e); }
-    });
-    // Обновляем обработчики чекбоксов и комментариев
-    document.querySelectorAll('.sku-toggle').forEach(cb => {
-        cb.onchange = function() {
-            const autoVal = this.dataset.auto === '1';
-            const nowChecked = this.checked;
-            const isChanged = nowChecked !== autoVal;
-            this.classList.toggle('changed', isChanged);
-            pendingToggle.set(this.dataset.id, nowChecked ? '1' : '0');
-            markDirty();
-        };
-    });
-    document.querySelectorAll('.comment-input').forEach(inp => {
-        inp.addEventListener('input', function() {
-            pendingComment.set(this.dataset.id, this.value);
-            markDirty();
-        });
-        inp.addEventListener('blur', function() {
-            pendingComment.set(this.dataset.id, this.value);
-            markDirty();
-        });
-    });
-    applyPending();
+function reorderRowCells() {
+    // Перестановка колонок без пересборки строк: td-узлы двигаются в новый
+    // порядок на месте, обработчики и состояние едут вместе с узлами. Строки
+    // не теряются (старый rebuildRowsFromCache рисовал только последнюю
+    // страницу поверх всех загруженных), и drop не блокирует страницу
+    // пересборкой всего DOM.
+    const order = getVisibleColumns().map(c => c.key);
+    for (const tr of document.querySelectorAll('#sku-rows tr')) {
+        const cells = {};
+        for (const td of tr.children) {
+            if (td.dataset && td.dataset.col) cells[td.dataset.col] = td;
+        }
+        // Ячейки без data-col (ручная корректировка) держим на месте:
+        // колонки вставляем перед первым не-колоночным td после колоночных.
+        let anchor = null, seenDataCol = false;
+        for (const td of tr.children) {
+            if (td.dataset && td.dataset.col) { seenDataCol = true; }
+            else if (seenDataCol) { anchor = td; break; }
+        }
+        for (const k of order) {
+            const td = cells[k];
+            if (td) tr.insertBefore(td, anchor);
+        }
+    }
+}
     // Восстанавливаем горизонтальную прокрутку
     const tc = document.getElementById('table-container');
     if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }

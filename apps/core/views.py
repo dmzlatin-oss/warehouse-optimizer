@@ -552,6 +552,56 @@ def warehouses_refresh_auto(request):
 
 @login_required
 @staff_required
+def nomenclature_refresh(request):
+    """Full reload of nomenclature from the ENS file in DATA_DIR (all fields)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    import os, glob
+    from django.conf import settings
+    data_dir = os.environ.get('DATA_DIR') or getattr(settings, 'DATA_DIR', '')
+    candidates = sorted(glob.glob(os.path.join(data_dir, 'ENS*.xlsx'))) if data_dir and os.path.isdir(data_dir) else []
+    candidates = [f for f in candidates if not os.path.basename(f).startswith('~$')]
+    candidates = [f for f in candidates if os.path.basename(f).lower() != 'ens.openpyxl.xlsx']
+    if not candidates:
+        messages.error(request, 'Файл ENS*.xlsx не найден в папке данных')
+        return redirect('core:settings_list')
+    f = max(candidates, key=os.path.getmtime)
+    try:
+        call_command('import_nomenclature', f)
+        messages.success(request, f'Полная загрузка номенклатуры из {os.path.basename(f)} завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки номенклатуры: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
+def warehouses_refresh(request):
+    """Full reload of warehouses from the Warehauses file in DATA_DIR (all fields)."""
+    if request.method != 'POST':
+        return redirect('core:settings_list')
+    from django.core.management import call_command
+    import os, glob
+    from django.conf import settings
+    data_dir = os.environ.get('DATA_DIR') or getattr(settings, 'DATA_DIR', '')
+    candidates = sorted(glob.glob(os.path.join(data_dir, 'Warehauses*.xlsx'))) if data_dir and os.path.isdir(data_dir) else []
+    candidates = [f for f in candidates if not os.path.basename(f).startswith('~$')]
+    candidates = [f for f in candidates if os.path.basename(f).lower() != 'warehauses.openpyxl.xlsx']
+    if not candidates:
+        messages.error(request, 'Файл Warehauses*.xlsx не найден в папке данных')
+        return redirect('core:settings_list')
+    f = max(candidates, key=os.path.getmtime)
+    try:
+        call_command('import_warehouses', f)
+        messages.success(request, f'Полная загрузка складов из {os.path.basename(f)} завершена')
+    except Exception as e:
+        messages.error(request, f'Ошибка загрузки складов: {e}')
+    return redirect('core:settings_list')
+
+
+@login_required
+@staff_required
 def sales_refresh(request):
     """Manual sales import from configured folder (all .xlsx). No gap-filling."""
     import os

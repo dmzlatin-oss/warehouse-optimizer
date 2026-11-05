@@ -203,7 +203,7 @@
                     </div>
                 </dl>
                 <div class="mt-3 flex flex-wrap gap-2">
-                    <button type="button" class="bg-teal-600 text-white px-3 py-1.5 rounded hover:bg-teal-700 text-xs"
+                    <button type="button" class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 text-xs"
                        onclick="if(confirm('Обновить продажи из файлов?')) document.getElementById('sales-form').submit();">
                         <i class="fas fa-sync-alt mr-1"></i> Загрузить сейчас
                     </button>
@@ -248,7 +248,7 @@
                     </div>
                 </dl>
                 <div class="mt-3 flex flex-wrap gap-2">
-                    <button type="button" class="bg-green-600 text-white px-3 py-1.5 rounded hover:bg-green-700 text-xs"
+                    <button type="button" class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 text-xs"
                        onclick="if(confirm('Обновить остатки из файлов?')) document.getElementById('stock-form').submit();">
                         <i class="fas fa-sync-alt mr-1"></i> Загрузить сейчас
                     </button>
@@ -294,8 +294,12 @@
                 </dl>
                 <div class="mt-3 flex flex-wrap gap-2">
                     <button type="button" class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 text-xs"
-                       onclick="if(confirm('Загрузить справочник номенклатуры из ENS?')) document.getElementById('nomenclature-auto-form').submit();">
+                       onclick="if(confirm('Загрузить справочник номенклатуры из ENS?')) document.getElementById('nomenclature-form').submit();">
                         <i class="fas fa-sync-alt mr-1"></i> Загрузить сейчас
+                    </button>
+                    <button type="button" class="bg-indigo-600 text-white px-3 py-1.5 rounded hover:bg-indigo-700 text-xs"
+                       onclick="if(confirm('Автоматически загрузить номенклатуру из ENS?')) document.getElementById('nomenclature-auto-form').submit();">
+                        <i class="fas fa-robot mr-1"></i> Автозагрузка (только новые)
                     </button>
                     <span class="text-xs text-gray-500 self-center">
                         Берётся файл ENS.xlsx из указанной папки; обновляются существующие позиции, новые создаются
@@ -337,8 +341,12 @@
                 </dl>
                 <div class="mt-3 flex flex-wrap gap-2">
                     <button type="button" class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 text-xs"
-                       onclick="if(confirm('Загрузить справочник складов из Warehauses.xlsx?')) document.getElementById('warehouses-auto-form').submit();">
+                       onclick="if(confirm('Загрузить справочник складов из Warehauses.xlsx?')) document.getElementById('warehouses-form').submit();">
                         <i class="fas fa-sync-alt mr-1"></i> Загрузить сейчас
+                    </button>
+                    <button type="button" class="bg-indigo-600 text-white px-3 py-1.5 rounded hover:bg-indigo-700 text-xs"
+                       onclick="if(confirm('Автоматически загрузить склады из Warehauses.xlsx?')) document.getElementById('warehouses-auto-form').submit();">
+                        <i class="fas fa-robot mr-1"></i> Автозагрузка (только новые)
                     </button>
                     <span class="text-xs text-gray-500 self-center">
                         Берётся файл Warehauses.xlsx из указанной папки; сопоставление по warehouse_id, новые склады создаются
@@ -388,7 +396,13 @@
 <form id="sales-auto-form" method="post" action="{% url 'core:sales_refresh_auto' %}" style="display:none">
     {% csrf_token %}
 </form>
+<form id="nomenclature-form" method="post" action="{% url 'core:nomenclature_refresh' %}" style="display:none">
+    {% csrf_token %}
+</form>
 <form id="nomenclature-auto-form" method="post" action="{% url 'core:nomenclature_refresh_auto' %}" style="display:none">
+    {% csrf_token %}
+</form>
+<form id="warehouses-form" method="post" action="{% url 'core:warehouses_refresh' %}" style="display:none">
     {% csrf_token %}
 </form>
 <form id="warehouses-auto-form" method="post" action="{% url 'core:warehouses_refresh_auto' %}" style="display:none">
