@@ -36,16 +36,22 @@ from apps.nomenclature.models import SKU
 
 # Column names live here so a 1C column rename is a one-line fix. Both the old
 # and the new names are accepted where a rename was observed.
-DATE_COLUMNS = ('Период, день.Начало дня', 'Заказ клиента / Реализация.Дата')
-CLIENT_COLUMNS = ('Клиент', 'Клиент.Код')
+DATE_COLUMNS = ('Период, день.Начало дня', 'Заказ клиента / Реализация.Дата', 'date')
+CLIENT_COLUMNS = ('Клиент', 'Клиент.Код', 'customer')
 CHANNEL_COLUMNS = (
     'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта',
     'Заказ клиента / Реализация.Соглашение.АЛП канал сбыта.Группа каналов сбыта',
+    'sale_channel',
 )
-ORDER_COLUMN = 'Заказ клиента / Реализация.Номер'
-CODE_COLUMN = 'Номенклатура.Код обмена'
-# The warehouse is taken from this column, matched against Warehouse.name.
-WAREHOUSE_COLUMN = 'Заказ клиента / Реализация.Склад.Площадка отгрузки (Склады и магазины)'
+ORDER_COLUMNS = ('Заказ клиента / Реализация.Номер', 'order_number')
+CODE_COLUMNS = ('Номенклатура.Код обмена', 'nomenclature_code')
+WAREHOUSE_COLUMNS = (
+    'Заказ клиента / Реализация.Склад.Площадка отгрузки (Склады и магазины)',
+    'warehouse',
+)
+QUANTITY_COLUMNS = ('Количество', 'quantity')
+REVENUE_COLUMNS = ('Выручка', 'revenue')
+PROFIT_COLUMNS = ('Валовая прибыль', 'gross_profit')
 
 DATE_FORMATS = ('%d.%m.%Y %H:%M:%S', '%d.%m.%Y', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d')
 
@@ -110,7 +116,7 @@ class Command(BaseCommand):
         header_row_idx = None
         for row_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
             row_set = {str(v).strip() for v in row if v is not None}
-            if WAREHOUSE_COLUMN in row_set and CODE_COLUMN in row_set and ORDER_COLUMN in row_set:
+            if any(c in row_set for c in WAREHOUSE_COLUMNS) and any(c in row_set for c in CODE_COLUMNS) and any(c in row_set for c in ORDER_COLUMNS):
                 header_row_idx = row_idx
                 break
 
@@ -132,7 +138,7 @@ class Command(BaseCommand):
         dates = []
         for row in all_rows:
             data = dict(zip(headers, row))
-            wh_name = _pick(data, [WAREHOUSE_COLUMN])
+            wh_name = _pick(data, WAREHOUSE_COLUMNS)
             if not wh_name:
                 continue
             d = _parse_date(_pick(data, DATE_COLUMNS))
@@ -211,10 +217,10 @@ class Command(BaseCommand):
             warehouse = wh_map[name]
             for data in rows:
                 try:
-                    order_num = data.get(ORDER_COLUMN)
+                    order_num = _pick(data, ORDER_COLUMNS)
                     if not order_num:
                         continue
-                    exchange_code_raw = data.get(CODE_COLUMN)
+                    exchange_code_raw = _pick(data, CODE_COLUMNS)
                     if not exchange_code_raw:
                         continue
                     try:
@@ -229,9 +235,9 @@ class Command(BaseCommand):
                     date = _parse_date(_pick(data, DATE_COLUMNS))
                     if date is None:
                         continue
-                    qty = float(data.get('Количество', 0) or 0)
-                    rev = float(data.get('Выручка', 0) or 0)
-                    profit = float(data.get('Валовая прибыль', 0) or 0)
+                    qty = float(_pick(data, QUANTITY_COLUMNS, 0) or 0)
+                    rev = float(_pick(data, REVENUE_COLUMNS, 0) or 0)
+                    profit = float(_pick(data, PROFIT_COLUMNS, 0) or 0)
                     if qty == 0 and rev == 0:
                         continue
 

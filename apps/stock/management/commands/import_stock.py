@@ -38,9 +38,39 @@ class Command(BaseCommand):
         
         self.stdout.write(f'Importing stock from {file_path}...')
         
+        # Normalize archive if SharedStrings.xml has wrong case (openpyxl needs
+        # lowercase). The repacked copy goes to the temp directory, not here.
+        readable_path = _ensure_readable_xlsx(file_path)
+
+        # Determine division from the file (division_cod column), not from the
+        # file name. The stock export carries a code per row; all rows of one
+        # file belong to one division.
+        division_cod = None
+        wb0 = load_workbook(readable_path, read_only=True)
+        ws0 = wb0.active
+        hdr0 = [cell.value for cell in next(ws0.iter_rows(min_row=1, max_row=1))]
+        for row in ws0.iter_rows(min_row=2, values_only=True):
+            data0 = dict(zip(hdr0, row))
+            v = data0.get('division_cod') or data0.get('division_code') or data0.get('division_id') or data0.get('division')
+            if v not in (None, ''):
+                try:
+                    division_cod = int(v)
+                except (ValueError, TypeError):
+                    division_cod = v
+                break
+        wb0.close()
+
         if warehouse_id:
             warehouse = Warehouse.objects.get(id=warehouse_id)
+        elif division_cod is not None:
+            warehouse = Warehouse.objects.filter(division_id=division_cod).first()
+            if not warehouse:
+                # Fallback: match by division name via Division registry.
+                div = Division.objects.filter(division_id=division_cod).first()
+                if div:
+                    warehouse = Warehouse.objects.filter(division=div.name).first()
         else:
+            # Backward compat: infer from file name.
             filename = os.path.basename(file_path).lower()
             if 'balt' in filename:
                 warehouse = Warehouse.objects.filter(division__icontains='Балт').first()
@@ -48,21 +78,17 @@ class Command(BaseCommand):
                 warehouse = Warehouse.objects.filter(division__icontains='Екатеринбург').first()
             else:
                 warehouse = Warehouse.objects.first()
-        
+
         if not warehouse:
-            self.stderr.write(self.style.ERROR('Warehouse not found'))
+            self.stderr.write(self.style.ERROR('Warehouse not found for this division'))
             return
-        
+
         self.stdout.write(f'  Using warehouse: {warehouse.name}')
-        
+
         # Pre-cache SKU codes
         sku_cache = {}
         for sku in SKU.objects.all().only('id', 'exchange_code'):
             sku_cache[sku.exchange_code] = sku.id
-        
-        # Normalize archive if SharedStrings.xml has wrong case (openpyxl needs
-        # lowercase). The repacked copy goes to the temp directory, not here.
-        readable_path = _ensure_readable_xlsx(file_path)
 
         # Determine date range from file to replace only that period
         wb = load_workbook(readable_path, read_only=True)
