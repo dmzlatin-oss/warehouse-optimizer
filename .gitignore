@@ -23,6 +23,12 @@ postgres_data/
 media/
 staticfiles/
 
+# Data files (business data: xlsx/csv). They are mounted into the container
+# (see docker-compose.yml ./Data:/app/Data) and imported from the host, so they
+# must never enter git — they change independently of the code and would bloat
+# the repository with multi-megabyte binaries.
+Data/
+
 # Agent / tooling internals
 .hermes/
 
@@ -33,6 +39,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Backup copies and one-off probe scripts (kept on disk, never committed)
+*.bak
+probe_fieldsets.py
 
 # Windows NUL device artifact (0-byte junk file in project root)
 nul

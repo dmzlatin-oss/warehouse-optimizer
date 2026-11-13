@@ -34,3 +34,7 @@ whitenoise>=6.6
 gunicorn>=21.2
 redis>=5.0
 jinja2>=3.1
+# config/settings/base.py loads .env via python-dotenv; without it the file is
+# silently ignored (the import is wrapped in try/except), so DEPLOY.md's `.env`
+# instructions would not take effect.
+python-dotenv>=1.0

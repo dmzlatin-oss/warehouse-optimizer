@@ -23,8 +23,12 @@ COPY . /app/
 # Create directories for media and data
 RUN mkdir -p /app/media /app/Data
 
-# Collect static files
-RUN python manage.py collectstatic --noinput || true
+# Collect static files.
+# Do NOT append `|| true` here: if this step fails, the image must fail to
+# build. With DEBUG=False and ManifestStaticFilesStorage a missing/broken
+# manifest makes the admin return 500 or unstyled pages at runtime — a failure
+# that only surfaces after deployment, when a user opens /admin/.
+RUN python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

@@ -403,7 +403,12 @@ python -m venv venv
 
 # Устанавливаем зависимости
 pip install --upgrade pip
-pip install -r requirements.txt
+# requirements/base.txt, а НЕ requirements.txt: base.txt содержит только то,
+# что нужно проекту (~22 пакета), а requirements.txt — это `pip freeze` всей
+# машины разработки (170+ пакетов, включая посторонние инструменты). Установка
+# full-списка на Windows занимает много времени и часто падает на пакетах,
+# которым нужен компилятор.
+pip install -r requirements/base.txt
 
 # Проверка
 python manage.py check --settings=config.settings.production
@@ -806,7 +811,7 @@ server {
 cd C:\warehouse-optimizer
 git pull origin master
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements/base.txt
 python manage.py migrate --settings=config.settings.production
 python manage.py collectstatic --noinput --settings=config.settings.production
 
