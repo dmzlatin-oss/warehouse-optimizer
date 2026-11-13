@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 
 
 def compute_local_demand_index(division, date_from=None, date_to=None,
-                               channels=None, sales_queryset=None):
+                               channels=None, sales_queryset=None,
+                               use_head_division=False):
     """Compute local demand index per SKU.
 
     Args:
@@ -59,7 +60,10 @@ def compute_local_demand_index(division, date_from=None, date_to=None,
     qs = sales_queryset if sales_queryset is not None else SalesHistory.objects.all()
 
     # Filter by division for the division-level shares
-    div_qs = qs.filter(warehouse__division=division)
+    if use_head_division:
+        div_qs = qs.filter(warehouse__head_division=division)
+    else:
+        div_qs = qs.filter(warehouse__division=division)
 
     if date_from:
         div_qs = div_qs.filter(date__gte=date_from)

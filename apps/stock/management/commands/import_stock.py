@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 from apps.core.data_paths import resolve_data_path
 from apps.core.xlsx_readable import discard_temp_copy
 from apps.stock.models import StockLevel
-from apps.warehouses.models import Warehouse
+from apps.warehouses.models import Division
 from apps.nomenclature.models import SKU
 
 
@@ -22,11 +22,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('file_path', type=str, help='Path to stock Excel file (absolute, relative, or filename inside DATA_DIR)')
-        parser.add_argument('--warehouse-id', type=int, help='Warehouse ID')
 
     def handle(self, *args, **options):
         raw_path = options['file_path']
-        warehouse_id = options.get('warehouse_id')
 
         file_path = resolve_data_path(raw_path)
 
@@ -35,9 +33,9 @@ class Command(BaseCommand):
                 f'File not found: {raw_path} (also looked in DATA_DIR={getattr(settings, "DATA_DIR", "")})'
             ))
             return
-        
+
         self.stdout.write(f'Importing stock from {file_path}...')
-        
+
         # Normalize archive if SharedStrings.xml has wrong case (openpyxl needs
         # lowercase). The repacked copy goes to the temp directory, not here.
         readable_path = _ensure_readable_xlsx(file_path)
@@ -60,30 +58,24 @@ class Command(BaseCommand):
                 break
         wb0.close()
 
-        if warehouse_id:
-            warehouse = Warehouse.objects.get(id=warehouse_id)
-        elif division_cod is not None:
-            warehouse = Warehouse.objects.filter(division_id=division_cod).first()
-            if not warehouse:
-                # Fallback: match by division name via Division registry.
-                div = Division.objects.filter(division_id=division_cod).first()
-                if div:
-                    warehouse = Warehouse.objects.filter(division=div.name).first()
+        if division_cod is not None:
+            div = Division.objects.filter(division_id=division_cod).first()
+            if div:
+                division = div.name
+            else:
+                # Fallback: use the code as-is (string).
+                division = str(division_cod)
         else:
             # Backward compat: infer from file name.
             filename = os.path.basename(file_path).lower()
             if 'balt' in filename:
-                warehouse = Warehouse.objects.filter(division__icontains='Балт').first()
+                division = 'Балт и СПб'
             elif 'ekaterinburg' in filename or 'екатеринбург' in filename:
-                warehouse = Warehouse.objects.filter(division__icontains='Екатеринбург').first()
+                division = 'Екатеринбург'
             else:
-                warehouse = Warehouse.objects.first()
+                division = 'Балт и СПб'
 
-        if not warehouse:
-            self.stderr.write(self.style.ERROR('Warehouse not found for this division'))
-            return
-
-        self.stdout.write(f'  Using warehouse: {warehouse.name}')
+        self.stdout.write(f'  Using division: {division}')
 
         # Pre-cache SKU codes
         sku_cache = {}
@@ -118,7 +110,7 @@ class Command(BaseCommand):
         if min_date and max_date:
             self.stdout.write(f'  Date range: {min_date} to {max_date}')
             deleted, _ = StockLevel.objects.filter(
-                warehouse=warehouse,
+                division=division,
                 date__gte=min_date,
                 date__lte=max_date
             ).delete()
@@ -166,7 +158,7 @@ class Command(BaseCommand):
                 stock_val = data.get('stock', 0) or 0
                 
                 batch.append(StockLevel(
-                    warehouse=warehouse,
+                    division=division,
                     sku_id=sku_id,
                     date=date,
                     stock_quantity=float(stock_val),

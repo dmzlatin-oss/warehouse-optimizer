@@ -77,6 +77,16 @@
 
             <div class="mb-6">
                 <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="use_head_division" value="true"
+                           {% if task.params.use_head_division %}checked{% endif %}
+                           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                    <span class="text-sm font-medium text-gray-700">Собирать продажи по головному подразделению</span>
+                </label>
+                <p class="text-xs text-gray-500 mt-1">Если включено — в расчёт попадают склады с совпадающим «Головным подразделением»; иначе — только склады выбранного подразделения</p>
+            </div>
+
+            <div class="mb-6">
+                <label class="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" name="include_new" value="true"
                            {% if task.params.include_new %}checked{% endif %}
                            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">

@@ -48,6 +48,20 @@ class Warehouse(TimestampedModel):
         related_name='warehouses', verbose_name='Подразделение (справочник)',
     )
 
+    # "Головное подразделение" -- ручное назначение (по умолчанию равно
+    # division). Хранится и строкой (как division, для отчётного SQL), и FK
+    # на справочник (для выбора в UI/админке). Импортёр НЕ перезаписывает
+    # это поле при повторной загрузке справочника.
+    head_division = models.CharField(
+        max_length=100, blank=True, default='',
+        verbose_name='Головное подразделение',
+    )
+    head_division_ref = models.ForeignKey(
+        Division, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='head_warehouses',
+        verbose_name='Головное подразделение (справочник)',
+    )
+
     # --- Identifiers taken from the 1C warehouse export -------------------
     # The export supplies its own warehouse_id / division_id. They are the
     # STABLE keys: unlike the display name they do not change when a warehouse

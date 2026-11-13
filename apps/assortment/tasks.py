@@ -125,9 +125,15 @@ def run_assortment_optimization_task(self, task_id):
         else:
             date_to = None
 
-        sales = SalesHistory.objects.filter(
-            warehouse__division=task.division,
-        ).select_related('sku', 'sku__business_line')
+        _use_head = bool((task.params or {}).get('use_head_division', True))
+        if _use_head:
+            sales = SalesHistory.objects.filter(
+                warehouse__head_division=task.division,
+            ).select_related('sku', 'sku__business_line')
+        else:
+            sales = SalesHistory.objects.filter(
+                warehouse__division=task.division,
+            ).select_related('sku', 'sku__business_line')
 
         if date_from:
             sales = sales.filter(date__gte=date_from)
@@ -163,16 +169,35 @@ def run_assortment_optimization_task(self, task_id):
             else:
                 cutoff_date = timezone.now().date() - relativedelta(months=new_months)
 
-        first_dates = StockLevel.objects.filter(
-            warehouse__division=task.division,
-            stock_quantity__gt=0
-        ).values('sku_id').annotate(
-            first_date=Min('date')
-        )
+        if _use_head:
+            # stock is stored by physical division string; for head mode we need
+            # stock of all warehouses whose head_division == task.division.
+            from apps.warehouses.models import Warehouse as _Wh
+            _head_divs = list(_Wh.objects.filter(head_division=task.division).values_list('division', flat=True).distinct())
+            if not _head_divs:
+                _head_divs = [task.division]
+            first_dates = StockLevel.objects.filter(
+                division__in=_head_divs,
+                stock_quantity__gt=0
+            ).values('sku_id').annotate(
+                first_date=Min('date')
+            )
+        else:
+            first_dates = StockLevel.objects.filter(
+                division=task.division,
+                stock_quantity__gt=0
+            ).values('sku_id').annotate(
+                first_date=Min('date')
+            )
         first_stock_dates = {fd['sku_id']: fd['first_date'] for fd in first_dates if fd['first_date']}
-        history_start = StockLevel.objects.filter(
-            warehouse__division=task.division
-        ).aggregate(start=Min('date'))['start']
+        if _use_head:
+            history_start = StockLevel.objects.filter(
+                division__in=_head_divs
+            ).aggregate(start=Min('date'))['start']
+        else:
+            history_start = StockLevel.objects.filter(
+                division=task.division
+            ).aggregate(start=Min('date'))['start']
         new_products = set()
         for fd in first_dates:
             if fd['first_date'] and fd['first_date'] > cutoff_date:
@@ -471,10 +496,16 @@ def run_assortment_optimization_task(self, task_id):
             for sale in bl_sales_list:
                 all_sku_ids.add(sale.sku_id)
         from apps.stock.models import StockLevel as _StockLevel
-        all_sku_ids.update(
-            _StockLevel.objects.filter(warehouse__division=task.division)
-            .values_list('sku_id', flat=True)
-        )
+        if _use_head:
+            all_sku_ids.update(
+                _StockLevel.objects.filter(division__in=_head_divs)
+                .values_list('sku_id', flat=True)
+            )
+        else:
+            all_sku_ids.update(
+                _StockLevel.objects.filter(division=task.division)
+                .values_list('sku_id', flat=True)
+            )
         from apps.nomenclature.models import SKU as _SKU
         all_sku_ids.update(
             _SKU.objects.filter(is_active=True).values_list('id', flat=True)
@@ -536,6 +567,7 @@ def run_assortment_optimization_task(self, task_id):
                 date_from=date_from,
                 date_to=date_to,
                 channels=channels,
+                use_head_division=_use_head,
             )
             logger.info('Task %s local demand index: %d SKUs scored',
                         task_id, sum(1 for v in ldi_entry.values() if v is not None))

@@ -245,6 +245,11 @@ class Command(BaseCommand):
                     'division_id': r['division_id'],
                     'division_ref': div_obj,
                 }
+                # head_division is manual: only set default on create, never
+                # overwrite on update (so re-import keeps user's choice).
+                if obj is None:
+                    fields['head_division'] = r['division'] or (div_obj.name if div_obj else '')
+                    fields['head_division_ref'] = div_obj
                 if wid is not None:
                     fields['warehouse_id'] = wid
                     fields['code'] = str(wid)

@@ -37,6 +37,15 @@
 {% block extra_js %}
 <script>
 const PAGE_SIZE = 100;
+const DIVISIONS = [{% for d in divisions %}'{{ d|escapejs }}'{% if not forloop.last %},{% endif %}{% endfor %}];
+function csrfToken() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; }
+function saveHead(sel) {
+    fetch('/warehouses/' + sel.dataset.id + '/head/', {
+        method: 'POST',
+        headers: {'X-CSRFToken': csrfToken(), 'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'head_division=' + encodeURIComponent(sel.value)
+    }).then(r=>r.json()).then(d=>{ if(!d.ok) alert('Ошибка сохранения'); }).catch(()=>alert('Ошибка сети'));
+}
 let currentPage = 1, totalPages = 1, loading = false;
 let currentSort = 'id', currentOrder = 'asc';
 
@@ -45,6 +54,7 @@ const COLUMNS = [
     { key: 'name', label: 'Название', sort: 'name', w: 'px-3 py-2 text-left' },
     { key: 'code', label: 'Код', sort: 'code', w: 'px-3 py-2 text-left' },
     { key: 'division', label: 'Подразделение', sort: 'division', w: 'px-3 py-2 text-left' },
+    { key: 'head_division', label: 'Головное подразделение', sort: 'head_division', w: 'px-3 py-2 text-left' },
     { key: 'active', label: 'Активен', sort: null, w: 'px-3 py-2 text-center' },
 ];
 
@@ -82,6 +92,11 @@ function renderRow(r) {
         <td class="px-3 py-2 font-medium">${r.name}</td>
         <td class="px-3 py-2 text-gray-500">${r.code}</td>
         <td class="px-3 py-2"><span class="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800">${r.division}</span></td>
+        <td class="px-3 py-2">
+            <select class="border rounded px-1 py-0.5 text-xs head-sel" data-id="${r.id}" onchange="saveHead(this)">
+                ${DIVISIONS.map(d => `<option value="${d}" ${d===r.head_division?'selected':''}>${d}</option>`).join('')}
+            </select>
+        </td>
         <td class="px-3 py-2 text-center">${r.active ? '<span class="text-green-600 font-bold">&#10003;</span>' : '<span class="text-gray-300">-</span>'}</td>
     </tr>`;
 }

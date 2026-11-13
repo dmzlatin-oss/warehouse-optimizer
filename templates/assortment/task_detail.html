@@ -462,7 +462,12 @@ function attachHeaderDnD() {
             const to = columnOrder.indexOf(targetKey);
             columnOrder.splice(from, 1);
             columnOrder.splice(to, 0, dragSrcKey);
-            buildHeader(); reorderRowCells(); saveSettings();
+            buildHeader();
+            // Перестановка ячеек строк (~80 мс на 900 строк) откладываем на следующий
+            // кадр: сначала браузер отрисует новый порядок заголовков (мгновенно),
+            // и только потом сдвинет ячейки — колонка «встаёт» визуально сразу,
+            // а тяжёлая перестановка не блокирует отрисовку заголовка.
+            requestAnimationFrame(() => { reorderRowCells(); saveSettings(); });
         });
     });
 }
@@ -783,32 +788,24 @@ function resetAndLoad() {
 
 function reorderRowCells() {
     // Перестановка колонок без пересборки строк: td-узлы двигаются в новый
-    // порядок на месте, обработчики и состояние едут вместе с узлами. Строки
-    // не теряются (старый rebuildRowsFromCache рисовал только последнюю
-    // страницу поверх всех загруженных), и drop не блокирует страницу
-    // пересборкой всего DOM.
+    // порядок на месте (appendChild на существующий узел — MOVE, не копия),
+    // обработчики и состояние едут вместе с узлами. Строки не теряются.
+    // Один проход на строку, без поиска anchor и без insertBefore — быстрее
+    // прежнего варианта, который делал 3 прохода + insertBefore на каждую
+    // колонку.
     const order = getVisibleColumns().map(c => c.key);
     for (const tr of document.querySelectorAll('#sku-rows tr')) {
         const cells = {};
+        const others = [];
         for (const td of tr.children) {
             if (td.dataset && td.dataset.col) cells[td.dataset.col] = td;
+            else others.push(td);
         }
-        // Ячейки без data-col (ручная корректировка) держим на месте:
-        // колонки вставляем перед первым не-колоночным td после колоночных.
-        let anchor = null, seenDataCol = false;
-        for (const td of tr.children) {
-            if (td.dataset && td.dataset.col) { seenDataCol = true; }
-            else if (seenDataCol) { anchor = td; break; }
-        }
-        for (const k of order) {
-            const td = cells[k];
-            if (td) tr.insertBefore(td, anchor);
-        }
+        // Сначала колоночные td в новом порядке, затем прочие (ручная
+        // корректировка и т.п.) — сохраняем их относительный порядок.
+        for (const k of order) { const td = cells[k]; if (td) tr.appendChild(td); }
+        for (const td of others) tr.appendChild(td);
     }
-}
-    // Восстанавливаем горизонтальную прокрутку
-    const tc = document.getElementById('table-container');
-    if (tc && restoreScrollLeft) { tc.scrollLeft = restoreScrollLeft; restoreScrollLeft = null; }
 }
 
 function resetFilters() {

@@ -641,6 +641,10 @@ def task_edit(request, pk):
         include_new = request.POST.get('include_new') == 'true'
         min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
         iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
+        if 'use_head_division' in request.POST:
+            use_head_division = request.POST.get('use_head_division') == 'true'
+        else:
+            use_head_division = bool((task.params or {}).get('use_head_division', True))
         representative_wh = Warehouse.objects.filter(division=division).first()
         task.warehouse = representative_wh
         task.division = division
@@ -648,7 +652,8 @@ def task_edit(request, pk):
         task.optimization_criterion = criterion
         task.params = {'date_from': date_from, 'date_to': date_to, 'channels': channels,
                        'include_new': include_new,
-                       'min_sales_count': min_sales_count, 'iqr_k': iqr_k}
+                       'min_sales_count': min_sales_count, 'iqr_k': iqr_k,
+                       'use_head_division': use_head_division}
         task.save()
 
         # Clear and recalculate (atomic delete+reset; optimization kept outside)
@@ -741,13 +746,18 @@ def run_optimization(request):
         include_new = request.POST.get('include_new') == 'true'
         min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
         iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
+        if 'use_head_division' in request.POST:
+            use_head_division = request.POST.get('use_head_division') == 'true'
+        else:
+            use_head_division = True
         representative_wh = Warehouse.objects.filter(division=division).first()
         task = AssortmentTask.objects.create(
             warehouse=representative_wh, division=division,
             target_coverage=target_coverage, optimization_criterion=criterion,
             params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels,
                     'include_new': include_new,
-                    'min_sales_count': min_sales_count, 'iqr_k': iqr_k},
+                    'min_sales_count': min_sales_count, 'iqr_k': iqr_k,
+                    'use_head_division': use_head_division},
             status='pending',
         )
         run_assortment_optimization_task(task.id)
@@ -778,7 +788,11 @@ def task_sales_pivot_api(request, pk):
     date_from = params.get('date_from')
     date_to = params.get('date_to')
 
-    sales = SalesHistory.objects.filter(warehouse__division=task.division)
+    _use_head = bool((task.params or {}).get('use_head_division', True))
+    if _use_head:
+        sales = SalesHistory.objects.filter(warehouse__head_division=task.division)
+    else:
+        sales = SalesHistory.objects.filter(warehouse__division=task.division)
     if date_from:
         sales = sales.filter(date__gte=date_from)
     if date_to:
@@ -867,7 +881,15 @@ def task_stock_chart_api(request, pk):
     date_from = params.get('date_from')
     date_to = params.get('date_to')
 
-    stock = StockLevel.objects.filter(warehouse__division=task.division)
+    _use_head = bool((task.params or {}).get('use_head_division', True))
+    if _use_head:
+        from apps.warehouses.models import Warehouse as _Wh
+        _head_divs = list(_Wh.objects.filter(head_division=task.division).values_list('division', flat=True).distinct())
+        if not _head_divs:
+            _head_divs = [task.division]
+        stock = StockLevel.objects.filter(division__in=_head_divs)
+    else:
+        stock = StockLevel.objects.filter(division=task.division)
     if date_from:
         stock = stock.filter(date__gte=date_from)
     if date_to:
@@ -1113,8 +1135,17 @@ def calculation_results_api(request, pk):
     from apps.nomenclature.models import SKU
 
     # --- Common WHERE clause (without BL/PG JOINs) ---
-    base_where_parts = ["w.division = %s", "sku.is_active = TRUE", "sku.discontinued = FALSE"]
-    base_params = [task.division]
+    _use_head = bool((task.params or {}).get('use_head_division', True))
+    if _use_head:
+        from apps.warehouses.models import Warehouse as _Wh
+        _head_divs = list(_Wh.objects.filter(head_division=task.division).values_list('division', flat=True).distinct())
+        if not _head_divs:
+            _head_divs = [task.division]
+        base_where_parts = ["w.division = ANY(%s)", "sku.is_active = TRUE", "sku.discontinued = FALSE"]
+        base_params = [_head_divs]
+    else:
+        base_where_parts = ["w.division = %s", "sku.is_active = TRUE", "sku.discontinued = FALSE"]
+        base_params = [task.division]
     if date_from:
         base_where_parts.append("s.date >= %s")
         base_params.append(str(date_from))

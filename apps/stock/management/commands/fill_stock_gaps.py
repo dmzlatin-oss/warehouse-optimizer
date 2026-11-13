@@ -12,35 +12,36 @@ from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from apps.stock.models import StockLevel
-from apps.warehouses.models import Warehouse
 
 
 class Command(BaseCommand):
     help = 'Forward-fill missing stock days across the whole loaded history'
 
     def add_arguments(self, parser):
-        parser.add_argument('--warehouse-id', type=int, help='Limit to one warehouse')
+        parser.add_argument('--division', type=str, help='Limit to one division')
 
     def handle(self, *args, **options):
-        wh_id = options.get('warehouse_id')
-        if wh_id:
-            warehouses = Warehouse.objects.filter(id=wh_id)
+        div = options.get('division')
+        if div:
+            divisions = [div]
         else:
-            warehouses = Warehouse.objects.all()
+            divisions = list(
+                StockLevel.objects.values_list('division', flat=True).distinct()
+            )
 
         total_filled = 0
-        for wh in warehouses:
-            total_filled += self._fill_warehouse(wh)
+        for division in divisions:
+            total_filled += self._fill_division(division)
         self.stdout.write(self.style.SUCCESS(f'Total forward-filled: {total_filled} records'))
 
-    def _fill_warehouse(self, warehouse):
+    def _fill_division(self, division):
         # Drop previously auto-filled rows so new real data is not masked.
         deleted, _ = StockLevel.objects.filter(
-            warehouse=warehouse, is_filled=True
+            division=division, is_filled=True
         ).delete()
 
         skus = list(
-            StockLevel.objects.filter(warehouse=warehouse)
+            StockLevel.objects.filter(division=division)
             .values_list('sku_id', flat=True)
             .distinct()
         )
@@ -50,7 +51,7 @@ class Command(BaseCommand):
         batch_size = 5000
         for sku_id in skus:
             recs = list(
-                StockLevel.objects.filter(warehouse=warehouse, sku_id=sku_id)
+                StockLevel.objects.filter(division=division, sku_id=sku_id)
                 .order_by('date')
                 .values('date', 'stock_quantity')
             )
@@ -67,7 +68,7 @@ class Command(BaseCommand):
                 else:
                     batch.append(
                         StockLevel(
-                            warehouse=warehouse,
+                            division=division,
                             sku_id=sku_id,
                             date=current,
                             stock_quantity=last_qty,
@@ -82,6 +83,6 @@ class Command(BaseCommand):
         if batch:
             StockLevel.objects.bulk_create(batch)
         self.stdout.write(
-            f'  [{warehouse.name}] deleted {deleted}, filled {filled}'
+            f'  [{division}] deleted {deleted}, filled {filled}'
         )
         return filled

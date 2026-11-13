@@ -406,7 +406,7 @@ def dashboard_api(request):
     # The monthly breakdown keeps the raw rows: carry-forward is applied per month
     # end inside the block, where each month is a separate cutoff.
     stock_range = (StockLevel.objects.filter(date__lte=end)
-                   .filter(warehouse__division__in=divisions)
+                   .filter(division__in=divisions)
                    .filter(sku__product_group__name__in=groups)
                    .filter(product_q if product_q is not None else Q(pk__gte=1)))
     group_months = _group_month_block(sales, stock_range, cards, tasks_by_div, groups,
@@ -503,11 +503,11 @@ def _carried_balance(snap, divisions, groups, product_q=None):
     """
     from apps.stock.models import StockLevel
 
-    qs = StockLevel.objects.filter(date__lte=snap).filter(warehouse__division__in=divisions)
+    qs = StockLevel.objects.filter(date__lte=snap).filter(division__in=divisions)
     if product_q is not None:
         qs = qs.filter(product_q)
     latest = {}
-    for sku_id, div, g, uom, q in (qs.values_list('sku_id', 'warehouse__division',
+    for sku_id, div, g, uom, q in (qs.values_list('sku_id', 'division',
                                                   'sku__product_group__name',
                                                   'sku__unit_of_measure', 'stock_quantity')
                                    .order_by('sku_id', 'date')):
@@ -619,7 +619,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
             # On stock: active SKUs with balance > 0 at period end
             on_stock = 0
             if active_skus:
-                stock_qs = (stock.filter(warehouse__division=div, sku_id__in=active_skus)
+                stock_qs = (stock.filter(division=div, sku_id__in=active_skus)
                             .filter(sku__product_group__name__in=groups))
                 if product_q is not None:
                     stock_qs = stock_qs.filter(product_q)
@@ -738,7 +738,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
     for div in divs:
         if div not in new_sku_ids:
             continue
-        qs = (stock.filter(warehouse__division=div,
+        qs = (stock.filter(division=div,
                            sku_id__in=new_sku_ids[div])
               .filter(sku__product_group__name__in=groups))
         if product_q is not None:
@@ -776,7 +776,7 @@ def _group_month_block(sales, stock, cards, tasks_by_div, groups, days, end, sna
     # re-uploaded on 2026-06-30, and that single row would replace their May
     # balance, so a query for 2026-05-31 would find nothing and report zero.
     rows_by_sku = {}
-    for r in (stock.values_list('warehouse__division', 'sku__product_group__name',
+    for r in (stock.values_list('division', 'sku__product_group__name',
                                 'sku_id', 'date', 'stock_quantity')
               .order_by('sku_id', 'date')):
         g = r[1]
@@ -1288,7 +1288,7 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
     # Stock carries no channel - it is a balance. The channel filter therefore
     # cannot narrow it, and the coverage has to say so: dividing an all-channel
     # balance by one channel's sales reported 420 days of cover for DIY.
-    stock_qs = (StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
+    stock_qs = (StockLevel.objects.filter(date__lte=snap, division=division)
                 .filter(product_q if product_q is not None else Q(pk__gte=1)))
     if groups is not None:
         stock_qs = stock_qs.filter(sku__product_group__name__in=groups)
@@ -1787,7 +1787,7 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
 def _carried_sku_rows(division, groups, snap, product_q=None):
     """Carried stock rows for one division, as (sku_id, qty, unit)."""
     from apps.stock.models import StockLevel
-    qs = StockLevel.objects.filter(date__lte=snap, warehouse__division=division)
+    qs = StockLevel.objects.filter(date__lte=snap, division=division)
     if groups is not None:
         qs = qs.filter(sku__product_group__name__in=groups)
     if product_q is not None:

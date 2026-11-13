@@ -3,10 +3,9 @@ from apps.core.models import TimestampedModel
 
 
 class StockLevel(TimestampedModel):
-    warehouse = models.ForeignKey(
-        'warehouses.Warehouse',
-        on_delete=models.CASCADE,
-        verbose_name='Склад'
+    division = models.CharField(
+        max_length=100, verbose_name='Подразделение',
+        help_text='Подразделение (дивизион), к которому относятся остатки.',
     )
     sku = models.ForeignKey(
         'nomenclature.SKU',
@@ -22,7 +21,7 @@ class StockLevel(TimestampedModel):
         verbose_name = 'Уровень запаса'
         verbose_name_plural = 'Уровни запасов'
         indexes = [
-            models.Index(fields=['warehouse', 'sku', 'date']),
+            models.Index(fields=['division', 'sku', 'date']),
             models.Index(fields=['date']),
             models.Index(fields=['is_filled']),
         ]
