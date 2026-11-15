@@ -176,7 +176,11 @@ def _snapshot_date(request, end):
             .values('date').annotate(n=Count('id')).order_by('date'))
     by_date = [(r['date'], r['n']) for r in rows]
     if not by_date:
-        return StockLevel.objects.aggregate(m=Max('date'))['m']
+        # No stock has ever been loaded. Return None explicitly: there is no
+        # snapshot to take, and callers must treat "no stock data" as a zero
+        # balance rather than letting the value reach an ORM filter
+        # (`date__lte=None` raises "Cannot use None as a query value").
+        return None
 
     by_month = {}
     for d, n in by_date:
@@ -502,6 +506,11 @@ def _carried_balance(snap, divisions, groups, product_q=None):
     warehouse as nearly empty while it actually holds ~137k.
     """
     from apps.stock.models import StockLevel
+
+    # No stock loaded at all -> no balance to carry; an empty map is the correct
+    # answer (every SKU shows 0), not a crash.
+    if snap is None:
+        return {}
 
     qs = StockLevel.objects.filter(date__lte=snap).filter(division__in=divisions)
     if product_q is not None:
@@ -1288,6 +1297,12 @@ def _division_series(start, end, division, groups, snap, product_q=None, channel
     # Stock carries no channel - it is a balance. The channel filter therefore
     # cannot narrow it, and the coverage has to say so: dividing an all-channel
     # balance by one channel's sales reported 420 days of cover for DIY.
+    if snap is None:
+        # No stock in the database at all: there is nothing to plot. Returning
+        # empty series keeps the division screen usable instead of raising
+        # "Cannot use None as a query value". The normal path returns
+        # `sorted(units)` (a list) because callers JSON-encode this.
+        return [], []
     stock_qs = (StockLevel.objects.filter(date__lte=snap, division=division)
                 .filter(product_q if product_q is not None else Q(pk__gte=1)))
     if groups is not None:
@@ -1787,6 +1802,9 @@ def _sku_rows(task, division, groups, start, end, snap, product_q=None, days=Non
 def _carried_sku_rows(division, groups, snap, product_q=None):
     """Carried stock rows for one division, as (sku_id, qty, unit)."""
     from apps.stock.models import StockLevel
+    # No stock loaded -> no rows; the caller treats the SKU as holding 0.
+    if snap is None:
+        return []
     qs = StockLevel.objects.filter(date__lte=snap, division=division)
     if groups is not None:
         qs = qs.filter(sku__product_group__name__in=groups)
