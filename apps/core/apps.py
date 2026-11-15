@@ -19,10 +19,29 @@ class CoreConfig(AppConfig):
 
     @staticmethod
     def _register_celery_beat_schedules():
-        """Создать расписания Celery Beat при старте, если их ещё нет."""
+        """Создать расписания Celery Beat при старте, если их ещё нет.
+
+        Расписания живут в БД, поэтому это допустимо только когда таблицы
+        django-celery-beat уже существуют. `AppConfig.ready()` вызывается при
+        ЛЮБОЙ management-команде (`collectstatic`, `check --deploy`,
+        `migrate --plan` и т.д.), а на этапе сборки Docker-образа БД ещё нет —
+        без этой проверки `docker build` падает с `OperationalError: no such
+        table: django_celery_beat_crontabschedule`.
+        """
         try:
             from django_celery_beat.models import CrontabSchedule, PeriodicTask
         except ImportError:
+            return
+
+        try:
+            from django.db import connection
+
+            if 'django_celery_beat_crontabschedule' not in connection.introspection.table_names():
+                # База ещё не мигрирована (например, фаза сборки образа).
+                # Расписания будут созданы при первом старте с готовой схемой.
+                return
+        except Exception:
+            # Нет соединения/схемы — не блокируем запуск приложения.
             return
 
         def ensure_task(task_name, schedule_kwargs, description):
