@@ -46,6 +46,14 @@ class AssortmentTask(TimestampedModel):
         blank=True,
         verbose_name='Журнал расчета'
     )
+    created_by = models.ForeignKey(
+        'core.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_assortment_tasks',
+        verbose_name='Создатель'
+    )
     started_at = models.DateTimeField(null=True, blank=True, verbose_name='Начало')
     completed_at = models.DateTimeField(null=True, blank=True, verbose_name='Завершение')
 

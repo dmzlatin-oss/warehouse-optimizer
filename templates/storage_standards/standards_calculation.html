@@ -599,22 +599,63 @@ function renderSalesChart(data) {
     const ctx = document.getElementById('sales-chart').getContext('2d');
     if (salesChart) salesChart.destroy();
     const labels = data.months.map(m => m.substring(2));
-    const colors = data.is_forecast.map(f => f ? 'rgba(249,115,22,0.7)' : 'rgba(59,130,246,0.6)');
-    const borderColors = data.is_forecast.map(f => f ? 'rgba(249,115,22,1)' : 'rgba(59,130,246,1)');
     const orders = data.orders || [];
     const maxOrders = data.max_orders || [];
+    // Sales split by physical division (stacked bars, one colour each);
+    // the forecast months stay a single contour-level bar in grey,
+    // a colour no division uses.
+    const DIV_COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
+    const FORECAST_BG = 'rgba(107,114,128,0.7)';
+    const FORECAST_BORDER = 'rgba(75,85,99,1)';
+    const isFc = i => !!(data.is_forecast && data.is_forecast[i]);
+    const datasets = [];
+    const divNames = (data.divisions && data.divisions.length) ? data.divisions : [];
+    const byDiv = data.by_division || {};
+    divNames.forEach((dv, di) => {
+        const series = byDiv[dv] || [];
+        const hex = DIV_COLORS[di % DIV_COLORS.length];
+        const parse = c => c.replace('#', '').match(/.{2}/g).map(x => parseInt(x, 16));
+        const rgb = parse(hex);
+        datasets.push({
+            label: dv,
+            data: series.map((v, i) => isFc(i) ? 0 : v),
+            backgroundColor: `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.75)`,
+            borderColor: `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`,
+            borderWidth: 1,
+            stack: 'sales',
+        });
+    });
+    if (!datasets.length) {  // fallback: single total series (old payloads)
+        datasets.push({ label: 'Продажи', data: data.values || [], backgroundColor: 'rgba(59,130,246,0.6)', borderColor: 'rgba(59,130,246,1)', borderWidth: 1, stack: 'sales' });
+    }
+    datasets.push({
+        label: 'Прогноз',
+        data: (data.values || []).map((v, i) => isFc(i) ? v : 0),
+        backgroundColor: FORECAST_BG,
+        borderColor: FORECAST_BORDER,
+        borderWidth: 1,
+        stack: 'forecast',
+    });
     salesChart = new Chart(ctx, {
         type: 'bar',
-        data: { labels: labels, datasets: [{ data: data.values, backgroundColor: colors, borderColor: borderColors, borderWidth: 1 }] },
+        data: { labels: labels, datasets: datasets },
         options: {
             responsive: true, maintainAspectRatio: false,
             plugins: {
-                legend: { display: false },
+                legend: { display: true, position: 'bottom', labels: { font: { size: 10 }, boxWidth: 12, usePointStyle: true } },
                 tooltip: {
+                    mode: 'index', intersect: false,
                     callbacks: {
-                        afterLabel: function (ctx) {
+                        label: function (ctx) {
                             const i = ctx.dataIndex;
-                            if (data.is_forecast && data.is_forecast[i]) return null;  // no order data for forecast
+                            const v = ctx.parsed && ctx.parsed.y != null ? ctx.parsed.y : ctx.raw;
+                            const num = v == null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+                            return ` ${ctx.dataset.label || 'Продажи'}: ${num}`;
+                        },
+                        footer: function (items) {
+                            if (!items || !items.length) return null;
+                            const i = items[0].dataIndex;
+                            if (isFc(i)) return null;  // no order data for forecast
                             const o = orders[i];
                             const mo = maxOrders[i];
                             const parts = [];
@@ -626,8 +667,8 @@ function renderSalesChart(data) {
                 }
             },
             scales: {
-                x: { ticks: { maxRotation: 45, font: { size: 9 } }, grid: { display: false } },
-                y: { beginAtZero: true, ticks: { font: { size: 9 } }, title: { display: !!data.uom, text: data.uom, font: { size: 10 } } }
+                x: { stacked: true, ticks: { maxRotation: 45, font: { size: 9 } }, grid: { display: false } },
+                y: { stacked: true, beginAtZero: true, ticks: { font: { size: 9 } }, title: { display: !!data.uom, text: data.uom, font: { size: 10 } } }
             }
         }
     });
@@ -1352,9 +1393,19 @@ loadSettings().then(() => {
         .then(opts => {
             ALL_FILTERS.forEach(f => { if (f.type === 'select' && opts[f.key.replace('f_', '')]) f.options = opts[f.key.replace('f_', '')]; });
             buildDynamicFilters();
+            // Filters and the search box are restored from saved settings
+            // BEFORE the first page loads, so buildParams() includes them
+            // on the initial request — no manual re-toggle needed.
+            const _searchEl = document.getElementById('f-search');
+            if (_searchEl && filterValues['f-search']) _searchEl.value = filterValues['f-search'];
+            loadPage();
         })
-        .catch(() => buildDynamicFilters());
-    loadPage();
+        .catch(() => {
+            buildDynamicFilters();
+            const _searchEl = document.getElementById('f-search');
+            if (_searchEl && filterValues['f-search']) _searchEl.value = filterValues['f-search'];
+            loadPage();
+        });
 });
 
 // Drag resize for bottom panel

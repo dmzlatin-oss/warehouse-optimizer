@@ -1,12 +1,13 @@
 from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.contrib.auth.forms import UserChangeForm
 
 from .models import User, SystemSetting, CalculationRun, ProductionCalendar
 from apps.warehouses.models import Division, Warehouse
 
 
-class UserAdminForm(forms.ModelForm):
+class UserAdminForm(UserChangeForm):
     """User form with the granted divisions rendered as a checkbox list.
 
     Django's default many-to-many widget is a multi-select box: with dozens of

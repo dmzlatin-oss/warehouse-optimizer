@@ -136,6 +136,72 @@ ls
 Должны быть видны: `Dockerfile`, `docker-compose.yml`, `apps`, `config`,
 `requirements`, `DEPLOY.md`.
 
+### 3.1.1 Если GitHub недоступен
+
+На корпоративном сервере доступ к интернету или к GitHub может быть закрыт.
+Тогда код завозится **файлами**. Меняется только этот шаг — всё остальное
+инструкции остаётся прежним.
+
+**Вариант A. Скопировать папку по сети (`rsync`)**
+
+Если есть доступ к машине, где лежит проект:
+
+```bash
+mkdir -p /opt/warehouse_optimizer
+rsync -av --progress \
+      --exclude venv --exclude .git --exclude Data \
+      --exclude staticfiles --exclude media --exclude postgres_data \
+      user@<машина-источник>:/opt/warehouse_optimizer/ \
+      /opt/warehouse_optimizer/
+```
+
+**Вариант B. Перенести архивом**
+
+```bash
+# 1) На машине-источнике собрать архив:
+tar --exclude=venv --exclude=.git --exclude=Data \
+    --exclude=staticfiles --exclude=media --exclude=postgres_data \
+    -czf /tmp/wo.tar.gz -C /opt warehouse_optimizer
+
+# 2) Перенести /tmp/wo.tar.gz на сервер (флешка, внутренний портал, scp).
+# 3) На сервере распаковать:
+mkdir -p /opt
+tar -xzf wo.tar.gz -C /opt
+```
+
+**Вариант C. Только Docker-образ** (если нельзя завозить даже файлы)
+
+```bash
+# На машине-источнике:
+docker save warehouse_optimizer-web:latest | gzip > /tmp/wo-image.tar.gz
+
+# На сервере:
+gunzip -c /tmp/wo-image.tar.gz | docker load
+```
+
+При этом в `docker-compose.yml` заменить у сервисов `build: .` на
+`image: warehouse_optimizer-web:latest`.
+
+#### Что НЕ переносить между машинами
+
+| Папка | Почему |
+|---|---|
+| `venv/` | Внутри бинарные модули под конкретный Python и ОС. В Docker он вообще не используется |
+| `Data/` | У каждого сервера свои данные (шаг 3) |
+| `.env` | Секреты привязаны к машине; создаётся заново (шаг 2) |
+| `staticfiles/`, `media/` | Генерируются при сборке образа |
+| `postgres_data/` | Локальная база, не переносится |
+| `.git` | Нужен только для `git pull`; без GitHub не нужен |
+
+✅ **Проверка** (та же, что и выше): `ls` должен показать `Dockerfile`,
+`docker-compose.yml`, `apps`, `config`.
+
+> **Про обновления.** При деплое через GitHub обновление — это `git pull`.
+> Без GitHub каждое обновление — повтор этого шага: заново собрать архив на
+> источнике и перенести. Если в компании есть внутренний GitLab, лучше
+> использовать его: тогда `git clone` работает так же, только с внутренним
+> адресом.
+
 ---
 
 <a id="4"></a>

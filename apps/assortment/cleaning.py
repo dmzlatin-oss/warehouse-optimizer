@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Значения по умолчанию (используются, если параметр не задан в задаче).
 DEFAULT_MIN_SALES_COUNT = 1.5
-DEFAULT_IQR_K = 1.5
+DEFAULT_IQR_K = 3.0
 
 # Категории причин исключения артикула из матрицы (порядок = приоритет).
 REASON_INACTIVE = 'inactive'      # не активный / снятый с производства

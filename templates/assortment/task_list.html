@@ -20,6 +20,7 @@
                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Покрытие</th>
                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Критерий</th>
                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Период</th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Создатель</th>
                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Дата</th>
                 <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Действия</th>
             </tr>
@@ -49,6 +50,7 @@
                     <span class="text-gray-400">Вся история</span>
                     {% endif %}
                 </td>
+                <td class="px-6 py-4">{% if task.created_by %}{{ task.created_by.get_full_name|default:task.created_by.username }}{% else %}—{% endif %}</td>
                 <td class="px-6 py-4">{{ task.created_at|date:"d.m.Y H:i" }}</td>
                 <td class="px-6 py-4 text-center">
                     <a href="{% url 'assortment:task_detail' task.pk %}" class="text-blue-600 hover:text-blue-800 mr-2" title="Просмотр">
@@ -66,7 +68,7 @@
             </tr>
             {% empty %}
             <tr>
-                <td colspan="8" class="px-6 py-4 text-center text-gray-500">Нет задач</td>
+                <td colspan="9" class="px-6 py-4 text-center text-gray-500">Нет задач</td>
             </tr>
             {% endfor %}
         </tbody>

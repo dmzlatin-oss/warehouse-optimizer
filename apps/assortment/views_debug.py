@@ -51,7 +51,7 @@ def task_list(request):
     # Only tasks of the user's granted divisions are listed, so a scoped user
     # cannot even see that other divisions exist.
     tasks = access.filter_tasks(
-        request.user, AssortmentTask.objects.select_related('warehouse').all())
+        request.user, AssortmentTask.objects.select_related('warehouse', 'created_by').all())
     deletable_ids = [t.id for t in tasks if _can_delete(request.user, t)]
     return render(request, 'assortment/task_list.html', {
         'tasks': tasks, 'deletable_ids': deletable_ids,
@@ -640,7 +640,7 @@ def task_edit(request, pk):
         # Update task
         include_new = request.POST.get('include_new') == 'true'
         min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
-        iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
+        iqr_k = _safe_float(request.POST.get('iqr_k'), 3.0)
         if 'use_head_division' in request.POST:
             use_head_division = request.POST.get('use_head_division') == 'true'
         else:
@@ -745,7 +745,7 @@ def run_optimization(request):
 
         include_new = request.POST.get('include_new') == 'true'
         min_sales_count = _safe_float(request.POST.get('min_sales_count'), 1.5)
-        iqr_k = _safe_float(request.POST.get('iqr_k'), 1.5)
+        iqr_k = _safe_float(request.POST.get('iqr_k'), 3.0)
         if 'use_head_division' in request.POST:
             use_head_division = request.POST.get('use_head_division') == 'true'
         else:
@@ -753,6 +753,7 @@ def run_optimization(request):
         representative_wh = Warehouse.objects.filter(division=division).first()
         task = AssortmentTask.objects.create(
             warehouse=representative_wh, division=division,
+            created_by=request.user,
             target_coverage=target_coverage, optimization_criterion=criterion,
             params={'date_from': str(date_from), 'date_to': str(date_to), 'channels': channels,
                     'include_new': include_new,

@@ -682,32 +682,56 @@ def _calculate_all_standards(task, recalculate=False):
     monthly_sales = defaultdict(lambda: defaultdict(float))
     # Daily sales per SKU for ADI/CV calculation
     daily_sales_by_sku = defaultdict(dict)
+    # Order-level rows per SKU (for the order-based safety stock below)
+    _impl_source_rows = defaultdict(list)
     # Get channels filter from task params
     channels = params.get('channels')
 
+    # Calculation contour: same as the assortment matrix. With
+    # use_head_division the norms are computed over the whole head division
+    # (all warehouses whose head_division == task.division), otherwise over
+    # the physical division only. Safety stock is computed on this contour.
+    _use_head_ss = bool(params.get('use_head_division', True))
+    _head_phys_divs = []
+    if _use_head_ss:
+        from apps.warehouses.models import Warehouse as _WhSS
+        _head_phys_divs = sorted(set(
+            _WhSS.objects.filter(head_division=task.division).values_list('division', flat=True)
+        ))
+        if not _head_phys_divs:
+            _head_phys_divs = [task.division]
+
+    def _contour_filter(qs):
+        if _use_head_ss:
+            return qs.filter(warehouse__head_division=task.division)
+        return qs.filter(warehouse__division=task.division)
+
     if date_from and date_to:
-        sales_qs = SalesHistory.objects.filter(
-            warehouse__division=task.division,
+        sales_qs = _contour_filter(SalesHistory.objects.filter(
             sku_id__in=selected_skus,
             date__gte=date_from, date__lte=date_to,
-        )
+        ))
         if channels:
             sales_qs = sales_qs.filter(channel__in=channels)
-        sales_qs = sales_qs.values('sku_id', 'date', 'quantity')
+        sales_qs = sales_qs.values('sku_id', 'date', 'quantity', 'order_number')
         for s in sales_qs:
             month_key = s['date'].strftime('%Y-%m')
             monthly_sales[s['sku_id']][month_key] += float(s['quantity'])
             date_key = str(s['date'])
             daily_sales_by_sku[s['sku_id']][date_key] = daily_sales_by_sku[s['sku_id']].get(date_key, 0) + float(s['quantity'])
+            _impl_source_rows[s['sku_id']].append({
+                'order_number': s.get('order_number'),
+                'date': s['date'],
+                'quantity': s['quantity'],
+            })
 
     # Total quantity & revenue per SKU over the whole selected period (for table display)
     period_totals = defaultdict(lambda: {'qty': 0.0, 'rev': 0.0})
     if date_from and date_to:
-        agg_qs = SalesHistory.objects.filter(
-            warehouse__division=task.division,
+        agg_qs = _contour_filter(SalesHistory.objects.filter(
             sku_id__in=selected_skus,
             date__gte=date_from, date__lte=date_to,
-        )
+        ))
         if channels:
             agg_qs = agg_qs.filter(channel__in=channels)
         from django.db.models import Sum
@@ -720,10 +744,10 @@ def _calculate_all_standards(task, recalculate=False):
     # Save raw daily sales before median cleaning (for avg_daily_sales display)
     raw_daily_sales_by_sku = {sid: dict(sales) for sid, sales in daily_sales_by_sku.items()}
 
-    # Clean outlier daily sales by capping at the configured percentile (non-zero days)
-    from .safety_stock import clean_sales_by_percentile
+    # Clean outlier daily sales using Tukey's upper fence (replace by median), k=3
+    from .safety_stock import clean_sales_by_tukey_upper_median
     for sid in daily_sales_by_sku:
-        daily_sales_by_sku[sid] = clean_sales_by_percentile(daily_sales_by_sku[sid], smoothing_percentile)
+        daily_sales_by_sku[sid] = clean_sales_by_tukey_upper_median(daily_sales_by_sku[sid], 3.0)
 
     # Rebuild monthly_sales from cleaned daily data (for forecasting)
     monthly_sales_cleaned = defaultdict(lambda: defaultdict(float))
@@ -749,7 +773,12 @@ def _calculate_all_standards(task, recalculate=False):
             for mk in all_month_keys:
                 monthly_sales_cleaned[sid].setdefault(mk, 0.0)
 
-    # Get production calendar for the division (working days only, within date range)
+    # Get production calendar for the TASK division (e.g. «Орел»).
+    # The norm is calculated for this division: sales may come from the
+    # whole head division, but the timeline (working days, lead-time
+    # windows, ADI gaps) is the task division's own calendar. Orders dated
+    # on non-working days are mapped to the next working day in SS.
+    # Fallback (no calendar): all dates in range.
     from apps.core.models import ProductionCalendar
     working_days_qs = ProductionCalendar.objects.filter(
         division=task.division, is_work_day=True
@@ -758,7 +787,7 @@ def _calculate_all_standards(task, recalculate=False):
         working_days_qs = working_days_qs.filter(date__gte=date_from)
     if date_to:
         working_days_qs = working_days_qs.filter(date__lte=date_to)
-    working_days = sorted([str(d) for d in working_days_qs.values_list('date', flat=True)])
+    working_days = sorted(set(str(d) for d in working_days_qs.values_list('date', flat=True)))
     # If no calendar configured, use all dates in range as working days (fallback)
     if not working_days and date_from and date_to:
         from datetime import timedelta
@@ -767,6 +796,16 @@ def _calculate_all_standards(task, recalculate=False):
         while current <= end:
             working_days.append(str(current))
             current += timedelta(days=1)
+
+    # Order implementations for safety stock: (order_number x sku), head
+    # contour, then inclusive-IQR outliers REMOVED with the task's iqr_k
+    # (same rule as the assortment cleaning that built the matrix).
+    from .safety_stock import build_order_implementations, clean_order_implementations
+    _impl_by_sku = build_order_implementations(_impl_source_rows)
+    _ss_iqr_k = float(params.get('iqr_k', 3.0) or 3.0)
+    _impl_cleaned_by_sku, _impl_removed_by_sku = clean_order_implementations(
+        _impl_by_sku, k=_ss_iqr_k
+    )
 
 
 
@@ -882,7 +921,10 @@ def _calculate_all_standards(task, recalculate=False):
                 forecast_m1=0, forecast_m2=0, forecast_m3=0,
                 safety_stock=0, reorder_point=0, max_stock=0,
                 avg_daily_sales=0, avg_daily_forecast=0,
-                period_sales_qty=0, period_revenue=0,
+                # No forecast/norms outside the matrix, but the factual
+                # period totals (qty/revenue) are still shown.
+                period_sales_qty=safe_round(period_totals.get(sid, {}).get('qty', 0), 3),
+                period_revenue=safe_round(period_totals.get(sid, {}).get('rev', 0), 2),
                 lead_time_days=21, coverage_period_days=45,
                 ss_method='none',
                 allowed_shipment_in_boxes=sku.allowed_shipment_in_boxes or False,
@@ -971,14 +1013,19 @@ def _calculate_all_standards(task, recalculate=False):
             f'lead_time_{task.division}_{shipping_place}', default_lead_time
         ))
 
-        # Build daily history for safety stock (working days only, include zeros).
-        # For slid SKUs, restrict to working days from the effective start so the
-        # safety stock isn't padded by the zero pre-arrival period.
-        daily_sales = daily_sales_by_sku.get(sid, {})
+        # Safety stock from ORDER implementations (order x sku) on the
+        # head-division contour. Outlier implementations were already
+        # removed above with the task's iqr_k (matrix cleaning rule).
+        # For slid SKUs, restrict orders/working days from the effective
+        # start so pre-arrival zeros do not pad the history.
+        from .safety_stock import calculate_safety_stock_orders
+        _impl_items = _impl_cleaned_by_sku.get(sid, [])
+        if _eff:
+            _impl_items = [(d, q) for d, q in _impl_items if d >= _eff]
         _wd_ss = [d for d in working_days if d >= _eff] if (_eff and working_days) else working_days
-        ss_history = [daily_sales.get(d, 0) for d in _wd_ss] if _wd_ss else []
-
-        ss_result = calculate_safety_stock(ss_history, lead_time_days, service_level, config=ss_config)
+        ss_result = calculate_safety_stock_orders(
+            _impl_items, _wd_ss, lead_time_days, service_level, config=ss_config
+        )
         safety_stock = ss_result['safety_stock']
         # Map internal method name to stored value
         _m = ss_result.get('method', 'none')
@@ -1029,7 +1076,7 @@ def _calculate_all_standards(task, recalculate=False):
             avg_daily_forecast = forecast_values[0] / wd_in_month if wd_in_month else 0
 
             # ROP: forecast for lead time in working days + safety stock
-            lead_time_wd = min(lead_time_days, len(ss_history)) if ss_history else lead_time_days
+            lead_time_wd = min(lead_time_days, len(_wd_ss)) if _wd_ss else lead_time_days
             forecast_sum_lt = avg_daily_forecast * lead_time_wd
             rop = forecast_sum_lt + safety_stock
 
@@ -1811,11 +1858,21 @@ def standards_sales_forecast_api(request, task_id):
     date_from = params.get('date_from')
     date_to = params.get('date_to')
 
+    # Same contour as the norms calculation: head division when the task
+    # says so, otherwise the physical division only.
+    _use_head = bool(params.get('use_head_division', True))
+
     # Query sales for this SKU
-    sales = SalesHistory.objects.filter(
-        warehouse__division=task.division,
-        sku__exchange_code=sku.exchange_code,
-    )
+    if _use_head:
+        sales = SalesHistory.objects.filter(
+            warehouse__head_division=task.division,
+            sku__exchange_code=sku.exchange_code,
+        )
+    else:
+        sales = SalesHistory.objects.filter(
+            warehouse__division=task.division,
+            sku__exchange_code=sku.exchange_code,
+        )
     if date_from:
         sales = sales.filter(date__gte=date_from)
     if date_to:
@@ -1826,17 +1883,30 @@ def standards_sales_forecast_api(request, task_id):
     if channels:
         sales = sales.filter(channel__in=channels)
 
-    # Aggregate by month
+    # Aggregate by month AND physical division (the chart stacks them with
+    # different colours; together they are the head contour sales).
     monthly = sales.annotate(
         month=TruncMonth('date')
-    ).values('month').annotate(
+    ).values('month', 'warehouse__division').annotate(
         total=Sum('quantity')
-    ).order_by('month')
+    ).order_by('month', 'warehouse__division')
 
+    # Stable division order: the task division first, then alphabetical.
+    _divs_seen = []
+    for row in monthly:
+        _d = row['warehouse__division'] or task.division
+        if _d not in _divs_seen:
+            _divs_seen.append(_d)
+    divisions = sorted(_divs_seen, key=lambda d: (d != task.division, d))
+
+    sales_by_division_month = {d: {} for d in divisions}
     sales_by_month = {}
     for row in monthly:
         key = row['month'].strftime('%Y-%m')
-        sales_by_month[key] = float(row['total'] or 0)
+        dv = row['warehouse__division'] or task.division
+        q = float(row['total'] or 0)
+        sales_by_division_month[dv][key] = q
+        sales_by_month[key] = sales_by_month.get(key, 0.0) + q
 
     # Per-month order statistics: number of distinct orders and the largest
     # single-order quantity (max volume moved by one order for this SKU/month).
@@ -1882,6 +1952,13 @@ def standards_sales_forecast_api(request, task_id):
     # Build response: sales months + 3 forecast months
     months = all_months.copy()
     values = [sales_by_month.get(m, 0) for m in all_months]
+    # Per-division monthly series aligned to `months` (same order as values).
+    # Forecast months are appended later and stay zero in every division:
+    # the forecast is a single contour-level figure, drawn separately.
+    by_division = {
+        d: [float(sales_by_division_month.get(d, {}).get(m, 0) or 0) for m in all_months]
+        for d in divisions
+    }
     is_forecast = [False] * len(all_months)
 
     # Add forecast months
@@ -1895,6 +1972,8 @@ def standards_sales_forecast_api(request, task_id):
                 fm = last_dt.replace(month=last_dt.month + i, day=1)
             months.append(fm.strftime('%Y-%m'))
             values.append(fv)
+            for _dv in by_division.values():
+                _dv.append(0)
             is_forecast.append(True)
 
     return JsonResponse({
@@ -1902,6 +1981,8 @@ def standards_sales_forecast_api(request, task_id):
         'uom': sku.unit_of_measure or '',
         'months': months,
         'values': values,
+        'by_division': by_division,
+        'divisions': divisions,
         'orders': [int(orders_by_month.get(m, 0)) for m in months],
         'max_orders': [float(max_order_by_month.get(m, 0)) for m in months],
         'is_forecast': is_forecast,
