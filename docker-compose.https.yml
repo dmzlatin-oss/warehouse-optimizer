@@ -1,0 +1,26 @@
+# HTTPS overlay — enable ONLY after a real certificate is placed in ./certs/.
+#
+# Usage (from the project root, certs already in ./certs/):
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# The plain docker-compose.yml stays the default HTTP deployment.
+#
+# Django must then also be told the site is HTTPS (see DEPLOY.md, HTTPS):
+#   SESSION_COOKIE_SECURE=1
+#   CSRF_COOKIE_SECURE=1
+#   CSRF_TRUSTED_ORIGINS=https://<your-domain>
+#   SECURE_SSL_REDIRECT=1        (optional; nginx already redirects 80 -> 443)
+#   SECURE_HSTS_SECONDS=31536000 (optional, once HTTPS is verified stable)
+services:
+  nginx:
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # HTTP :80 becomes a redirect to HTTPS (nginx-http.conf).
+      - ./nginx-http.conf:/etc/nginx/conf.d/default.conf:ro
+      # TLS server for :443 (nginx-ssl.conf), included via the mount below
+      # is NOT automatic: nginx-ssl.conf must be included from the main
+      # config. Simplest reliable way used here: mount the SSL server file
+      # into conf.d as well — nginx loads every *.conf in conf.d/.
+      - ./nginx-ssl.conf:/etc/nginx/conf.d/ssl.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./certbot/www:/var/www/certbot:ro

@@ -1,7 +1,9 @@
 # Инструкция по деплою Warehouse Optimizer
 
 > **Рекомендуемый способ:** Docker Compose (PostgreSQL + Redis + Celery + Gunicorn + Nginx).
-> **Альтернатива:** Windows Server без Docker (см. раздел 15).
+> **Альтернатива:** Windows Server без Docker (Часть B ниже).
+>
+> **Актуальный коммит на GitHub:** `86f3800` (`feat: order-based safety stock on head contour, creator tracking and UI fixes`). При деплое проверять `git log --oneline -1` и брать `master` не старше этого коммита.
 
 ---
 
@@ -16,7 +18,7 @@
 | Docker Compose | 2.0+ |
 | Порты | 80 (HTTP), 443 (HTTPS) |
 | Диск | 10 ГБ (зависит от объёма данных) |
-| RAM | 2 ГБ |
+| RAM | 4 ГБ минимум (CP-SAT и прогноз едят память; 2 ГБ — только для пробы) |
 
 ### A2. Установка Docker
 
@@ -32,9 +34,12 @@ sudo usermod -aG docker $USER
 ### A3. Клонирование проекта
 
 ```bash
-git clone <URL-репозитория> /opt/warehouse_optimizer
+git clone https://github.com/dmzlatin-oss/warehouse-optimizer.git /opt/warehouse_optimizer
 cd /opt/warehouse_optimizer
+git checkout master
 ```
+
+> Репозиторий приватный: для `git clone/pull` нужен токен или SSH-ключ. Если GitHub на сервере недоступен — варианты без GitHub см. в `DEPLOY_STEPS.md` §3.1.1 (rsync / архив / готовый Docker-образ).
 
 ### A4. Настройка окружения
 
@@ -62,7 +67,7 @@ CSRF_COOKIE_SECURE=1
 Генерация ключа:
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"  # на Windows без Docker: python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())" — нужна уже установленная Django, поэтому на чистой машине надёжнее вариант с secrets
 ```
 
 ### A5. Подготовка данных
@@ -320,18 +325,64 @@ docker stats
 docker-compose logs -f
 ```
 
-### A17. Безопасность
+### A17. HTTPS (Docker)
+
+Проект уже содержит всю конфигурацию — серверу остаётся только сертификат и порт 443. По умолчанию стек работает по обычному HTTP (`nginx.conf`, порт 80), HTTPS выключен и ничего не ломает.
+
+**Что уже лежит в проекте (правка только на сервере не требуется):**
+
+- `nginx-ssl.conf` — TLS-сервер на 443 (TLS 1.2/1.3, `/static/`, `/media/`, проксирование в `web` с теми же таймаутами 900);
+- `nginx-http.conf` — порт 80 становится редиректом на HTTPS (challenge letsencrypt через `/.well-known/acme-challenge/` остаётся доступен по HTTP);
+- `docker-compose.https.yml` — overlay: публикует 443, монтирует `nginx-http.conf` вместо `nginx.conf`, добавляет `nginx-ssl.conf` в `conf.d/` и `./certs/` в контейнер;
+- в `config/settings/production.py` — `SECURE_SSL_REDIRECT` / `SECURE_HSTS_*` включаются только переменными окружения, по умолчанию выключены.
+
+**Что делает администратор сервера (шаг 1–4):**
+
+1. Получить сертификат на доменное имя и положить в `./certs/`:
+   - корпоративный ЦС: `fullchain.pem` + `privkey.pem` (ключ — `chmod 600`);
+   - Let's Encrypt: выпустить через certbot (веб-ручник уже смонтирован в overlay как `./certbot/www`), результат скопировать в те же `./certs/`;
+   - открыть входящий **443** в файрволе/облачной группе.
+2. В `.env`:
+
+   ```ini
+   ALLOWED_HOSTS=<домен>,localhost,127.0.0.1
+   CSRF_TRUSTED_ORIGINS=https://<домен>
+   SESSION_COOKIE_SECURE=1
+   CSRF_COOKIE_SECURE=1
+   # по желанию после проверки входа:
+   # SECURE_SSL_REDIRECT=1
+   # SECURE_HSTS_SECONDS=31536000
+   ```
+
+3. Запустить стек с overlay (порт 443 поднимется, порт 80 начнёт редиректить):
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+   ```
+
+4. Пересоздать nginx (bind-mount конфига обычным `restart` теряется):
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --force-recreate nginx
+   curl -I http://<домен>    # ожидаемо: 301 на https://
+   curl -I https://<домен>   # ожидаемо: 200/302, сертификат валиден
+   ```
+
+> ⚠️ `SESSION_COOKIE_SECURE=1` / `CSRF_COOKIE_SECURE=1` **без** настроенного TLS сломают вход: браузер перестанет отправлять cookie по HTTP. Порядок обратный вышеописанному не работает.
+> Самоподписанный сертификат технически возможен (`openssl req -x509 ... -addext "subjectAltName=IP:<IP или DNS>"`), но браузер будет показывать предупреждение — это тест, а не production.
+
+### A18. Безопасность
 
 - Регулярно меняйте пароли в `.env` (`DB_PASSWORD`, `DJANGO_SECRET_KEY`)
-- Для production настройте SSL через Let's Encrypt
-- Откройте только необходимые порты (80, 443)
+- Для production включите HTTPS по разделу A17
+- Публикуйте наружу только порты 80 и 443 (nginx); порты БД/Redis наружу не пробрасывайте
 
 ---
 
 ## Часть B. Деплой на Windows Server без Docker
 
-> **Важно:** проект работает на **PostgreSQL** (через `DATABASE_URL`), **whitenoise** (статика), **waitress** (WSGI-сервер).
-> **Redis и Celery** — для фоновых расчётов (опционально).
+> **Важно:** прод-зависимости ставятся из `requirements/base.txt`. В нём **нет `waitress`** — поэтому вариант ниже требует предварительно доустановить его отдельно (`pip install waitress`), либо запускать через gunicorn/whitenoise как в Docker. Без этой оговорки инструкция «Часть B» на чистом `base.txt` не заведётся.
+> **Redis и Celery** — для фоновых расчётов (опционально, см. §9b).
 
 ---
 
@@ -342,16 +393,16 @@ docker-compose logs -f
 | ОС | Windows Server 2019+ / Windows 10/11 |
 | RAM | 4 ГБ |
 | Диск | 20 ГБ (под БД + статика + логи + бэкапы) |
-| Python | 3.11.x |
+| Python | 3.11.x или новее (в Docker используется 3.12-slim) |
 | Доступ | Администратор сервера |
 
 ---
 
 ## 2. Установка компонентов
 
-### 2.1. Установка Python 3.11
+### 2.1. Установка Python 3.11+
 
-1. Скачайте Python 3.11 с [python.org](https://www.python.org/downloads/release/python-3119/)
+1. Скачайте Python 3.11+ (или 3.12) с [python.org](https://www.python.org/downloads/release/python-3119/)
 2. При установке **обязательно** поставьте галочку **"Add Python to PATH"**
 3. Проверка (PowerShell или CMD):
 ```powershell
@@ -498,7 +549,7 @@ python manage.py fill_stock_gaps --settings=config.settings.production
 Создайте файл `run_server.py`:
 
 ```python
-from waitress import serve
+from waitress import serve  # требует: pip install waitress (в requirements/base.txt waitress нет)
 from config.wsgi import application
 
 if __name__ == '__main__':

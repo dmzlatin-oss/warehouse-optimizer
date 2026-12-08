@@ -116,8 +116,13 @@ services:
     image: nginx:alpine
     ports:
       - "80:80"
+      # HTTPS is OFF by default: this port is published only by the overlay
+      # (docker-compose.https.yml) once a real certificate exists in ./certs/.
+      # Without it the stack serves plain HTTP exactly as before.
     volumes:
+      # Plain HTTP entry (default): nginx.conf only.
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # HTTPS (443 + certs) is added ONLY by docker-compose.https.yml.
       - static_volume:/app/staticfiles:ro
       - media_volume:/app/media:ro
     depends_on:

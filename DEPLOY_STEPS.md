@@ -36,7 +36,8 @@
 9. [Шаг 7. Войти](#9)
 10. [Шаг 8. Загрузить данные](#10)
 11. [Шаг 9. Запустить расчёт](#11)
-12. [Чего делать нельзя](#12)
+12. [Шаг 10. Включить HTTPS (по желанию)](#https)
+13. [Чего делать нельзя](#12)
 13. [Обновление и бэкап](#13)
 14. [Если что-то не работает](#14)
 
@@ -133,8 +134,9 @@ git clone https://github.com/dmzlatin-oss/warehouse-optimizer.git .
 ```bash
 ls
 ```
-Должны быть видны: `Dockerfile`, `docker-compose.yml`, `apps`, `config`,
-`requirements`, `DEPLOY.md`.
+Должны быть видны: `Dockerfile`, `docker-compose.yml`, `docker-compose.https.yml`
+(HTTPS-overlay), `nginx.conf`, `nginx-ssl.conf`, `nginx-http.conf`, `apps`,
+`config`, `requirements`, `DEPLOY.md`, `DEPLOY_STEPS.md`.
 
 ### 3.1.1 Если GitHub недоступен
 
@@ -228,8 +230,8 @@ nano .env
 |---|---|
 | `DJANGO_SECRET_KEY=` | случайная строка (см. генератор ниже) |
 | `DB_PASSWORD=` | любой длинный пароль |
-| `ALLOWED_HOSTS=` | IP-адрес сервера из шага 2.3 |
-| `CSRF_TRUSTED_ORIGINS=` | `http://<IP-адрес>` |
+| `ALLOWED_HOSTS=` | IP-адрес сервера из шага 2.3. Если будет домен — см. шаг 10 (HTTPS): вписать домен |
+| `CSRF_TRUSTED_ORIGINS=` | `http://<IP-адрес>`. Для HTTPS: `https://<домен>` |
 | `SESSION_COOKIE_SECURE=0` | оставить `0` (HTTP) |
 | `CSRF_COOKIE_SECURE=0` | оставить `0` (HTTP) |
 
@@ -558,8 +560,67 @@ print('status:', t.status)
 
 ---
 
+
+
+<a id="https"></a>
+## 12. Шаг 10. Включить HTTPS (по желанию, но рекомендовано)
+
+Проект уже содержит всю конфигурацию. Серверу остаётся только сертификат и порт 443 — руками править nginx на сервере не надо.
+
+**Файлы в проекте (уже готовы):**
+
+| Файл | Роль |
+|---|---|
+| `nginx-ssl.conf` | TLS-сервер на 443: сертификат из `./certs/`, TLS 1.2/1.3, таймауты 900 |
+| `nginx-http.conf` | порт 80 становится редиректом на HTTPS; `/.well-known/acme-challenge/` остаётся на HTTP для выпуска сертификата |
+| `docker-compose.https.yml` | overlay: добавляет порт 443, монтирует оба конфига и `./certs/` |
+
+По умолчанию стек работает по обычному HTTP (`SESSION_COOKIE_SECURE=0`, `CSRF_COOKIE_SECURE=0`) — это безопасно для первого запуска.
+
+**Что делает администратор:**
+
+1. Получить сертификат на доменное имя (корпоративный ЦС или Let's Encrypt) и положить в папку проекта:
+
+   ```
+   /opt/warehouse_optimizer/certs/fullchain.pem
+   /opt/warehouse_optimizer/certs/privkey.pem   ← chmod 600
+   ```
+
+   Сертификат и ключ в git не попадают (см. `.gitignore`: `/certs/`, `/certbot/`).
+
+2. Открыть входящий **443** в файрволе.
+
+3. В `.env` указать домен и включить защищённые cookie:
+
+   ```ini
+   ALLOWED_HOSTS=<домен>,localhost,127.0.0.1
+   CSRF_TRUSTED_ORIGINS=https://<домен>
+   SESSION_COOKIE_SECURE=1
+   CSRF_COOKIE_SECURE=1
+   # после проверки входа можно добавить:
+   # SECURE_SSL_REDIRECT=1
+   # SECURE_HSTS_SECONDS=31536000
+   ```
+
+4. Запустить стек уже с overlay (443 поднимется, 80 начнёт редиректить на HTTPS):
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --force-recreate nginx
+   ```
+
+5. Проверить:
+
+   ```bash
+   curl -I http://<домен>    # ожидаемо 301 на https://
+   curl -I https://<домен>   # ожидаемо 200/302, сертификат валиден
+   ```
+
+> ⚠️ `SESSION_COOKIE_SECURE=1` / `CSRF_COOKIE_SECURE=1` **без** настроенного TLS сломают вход: браузер перестанет отправлять cookie по HTTP. Сначала сертификат и overlay, потом флаги.
+> Самоподписанный сертификат возможен только для теста — браузер будет показывать предупреждение.
+
 <a id="12"></a>
-## 12. Чего делать нельзя
+## 13. Чего делать нельзя
 
 | ❌ Не делай | Почему |
 |---|---|
@@ -574,7 +635,7 @@ print('status:', t.status)
 ---
 
 <a id="13"></a>
-## 13. Обновление и резервное копирование
+## 14. Обновление и резервное копирование
 
 ### Обновить до новой версии
 
@@ -584,7 +645,13 @@ git pull
 docker compose up -d --build
 ```
 
-Миграции применяются сами при старте. Если в обновлении менялся `nginx.conf`:
+Миграции применяются сами при старте. Если стек запущен с HTTPS-overlay, то и обновление — с ним же:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+```
+
+Если в обновлении менялся `nginx.conf`:
 
 ```bash
 docker compose up -d --force-recreate nginx
@@ -627,7 +694,7 @@ tar -czf data_backup_$(date +%Y%m%d).tar.gz /opt/warehouse_optimizer/Data/
 ---
 
 <a id="14"></a>
-## 14. Если что-то не работает
+## 15. Если что-то не работает
 
 Выполни сначала эту диагностику — она отвечает на 80% вопросов:
 
@@ -643,6 +710,8 @@ docker compose exec web ls -la /app/Data   # видит ли приложени�
 | `400 DisallowedHost` | IP не совпадает с `ALLOWED_HOSTS` | Добавить IP в `.env`, перезапустить `web` |
 | `502 Bad Gateway` | nginx стучится на старый адрес `web` | `docker compose up -d --force-recreate nginx` |
 | Вход не пускает, пароль верный | Вход не суперпользователем | Создать superuser (шаг 6) или выдать права через `/admin/` |
+| Вход не пускает после включения HTTPS | `SESSION_COOKIE_SECURE=1` без TLS, браузер не шлёт cookie по HTTP | Поставить флаги обратно в `0`, включить HTTPS по шагу 10 |
+| `403 CSRF verification failed` по HTTPS | В `CSRF_TRUSTED_ORIGINS` остался `http://` | Заменить на `https://<домен>`, перезапустить `web` |
 | `no such table: ...` в логе | Миграции не применились | `docker compose exec web python manage.py migrate` |
 | `ImportError` в логе | Не хватает пакетов в venv (только Windows-вариант) | Ставить из `requirements/base.txt` |
 | «Путь к данным … не существует» | Не задан `SystemSetting` или нет папки | См. шаг 8; создать папку на хосте |
@@ -671,7 +740,7 @@ print(AssortmentTask.objects.filter(status='running').update(status='failed'))
 
 ---
 
-## 15. Что проверено на реальном запуске
+## 16. Что проверено на реальном запуске
 
 Инструкция опирается не на предположения, а на фактический прогон:
 

@@ -29,6 +29,11 @@ staticfiles/
 # the repository with multi-megabyte binaries.
 Data/
 
+# TLS material (server-local, never committed): ./certs/, ./certbot/
+# See docker-compose.https.yml / DEPLOY.md "HTTPS (Docker)".
+/certs/
+/certbot/
+
 # Agent / tooling internals
 .hermes/
 

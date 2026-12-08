@@ -26,6 +26,17 @@ SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', '1') == '1'
 CSRF_COOKIE_SECURE = os.environ.get('CSRF_COOKIE_SECURE', '1') == '1'
 X_FRAME_OPTIONS = 'DENY'
 
+# --- HTTPS (optional, enabled by the server after TLS is configured) ---
+# SECURE_SSL_REDIRECT and HSTS must ONLY be enabled after nginx really
+# terminates TLS (see nginx-ssl.conf / DEPLOY.md). Enabling them on a plain
+# HTTP deployment would lock users out.
+SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', '0') == '1'
+SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '0'))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
+SECURE_HSTS_PRELOAD = SECURE_HSTS_SECONDS > 0
+# nginx in front sets X-Forwarded-Proto; trust exactly one proxy hop.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 # Data directory
 DATA_DIR = os.environ.get('DATA_DIR', BASE_DIR / 'Data')
 

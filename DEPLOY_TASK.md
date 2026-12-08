@@ -58,7 +58,7 @@ cd /opt/warehouse_optimizer
 git checkout master
 ```
 
-Проверить, что текущий коммит — `d0e4c0d` (или новее):
+Проверить, что текущий коммит — `86f3800` или новее (feat: order-based safety stock on head contour, creator tracking and UI fixes):
 
 ```bash
 git log --oneline -1
