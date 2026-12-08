@@ -3,7 +3,7 @@
 > **Рекомендуемый способ:** Docker Compose (PostgreSQL + Redis + Celery + Gunicorn + Nginx).
 > **Альтернатива:** Windows Server без Docker (Часть B ниже).
 >
-> **Актуальный коммит на GitHub:** `86f3800` (`feat: order-based safety stock on head contour, creator tracking and UI fixes`). При деплое проверять `git log --oneline -1` и брать `master` не старше этого коммита.
+> **Актуальный коммит на GitHub:** `96ba865` (`Add HTTPS overlay (nginx-ssl/http + compose overlay, opt-in) and refresh deploy docs`). При деплое проверять `git log --oneline -1` и брать `master` не старше этого коммита.
 
 ---
 
